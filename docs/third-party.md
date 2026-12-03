@@ -39,29 +39,12 @@ contract, so treat it as best-effort. NSE licenses real-time redistribution thro
 authorised vendors (TrueData, Global Datafeeds); this is a personal-dashboard use, not
 a redistribution one.
 
-## 2. Yahoo Finance — weekly stock reference only
+## 2. Yahoo Finance
 
-| Item | Detail |
-|---|---|
-| Endpoint | `https://query2.finance.yahoo.com/v7/finance/spark` |
-| Auth | **None** |
-| Used by | `app.py` → `fetch_bars()` / `weekly_refs()` |
-| Calls per refresh | 9 (171 symbols in batches of 20; 30+ per batch returns HTTP 400) |
-| Returns | ~65 daily bars per symbol, from `range=3mo&interval=1d` |
-
-Used for exactly one thing: the **weekly reference price of individual stocks**, which
-NSE does not publish. Failed batches are retried 3 times; anything still unresolved is
-counted in `weekly_missing` rather than silently falling back.
-
-Also the **sector fallback** via `^CNX*` index symbols when NSE is unreachable, and
-`/v1/finance/search` when diagnosing a symbol that stopped resolving.
-
-**Requires a browser `User-Agent`** — Yahoo returns HTTP 429 without one.
-
-**Unofficial.** No published contract and no ToS permitting programmatic
-redistribution; endpoints have changed before (`/v7/finance/quote` now requires a
-cookie/crumb, while `/v7/spark` and `/v8/chart` still work unauthenticated). Data is
-delayed, not tick-by-tick.
+Yahoo provides weekly stock references, intraday sparklines, RRG history and
+fallback prices. The server uses Yahoo's Spark and Chart endpoints without an API
+key. When a weekly stock reference is missing, the constituents response counts it
+in `weekly_missing` and uses the previous daily close for that row.
 
 ## 3. Google Fonts — CDN
 
@@ -88,8 +71,8 @@ There is no `requirements.txt` because there is nothing to install. Verified on 
 
 | Item | Detail |
 |---|---|
-| Bind | **`127.0.0.1:8765`** — loopback only, not reachable from your network |
-| Routes | `/`, `/api/live_data.json`, `/live_data.json`. Everything else 404s |
+| Bind | Loopback on `127.0.0.1:8765` and `[::1]:8765` when IPv6 is available |
+| Routes | [HTTP routes](app.md#http-routes) |
 | CORS | None needed — page and data share an origin |
 | Auth | None (nor needed; it is not externally reachable and holds no secrets) |
 
@@ -104,13 +87,9 @@ There is no `requirements.txt` because there is nothing to install. Verified on 
 
 ## Data provenance
 
-Sector figures and constituent prices are **official NSE values** — indices free-float
-market-cap weighted as NSE computes them. Only the weekly reference for individual
-stocks comes from Yahoo.
-
-In the Yahoo fallback path only, weekly/monthly sector figures become an
-*equal-weighted* constituent average, which is **not** how NSE weights an index. Those
-rows are marked `approxWM: true` with a `*` so the distinction is never hidden.
+The primary board uses NSE sector and stock figures, with Yahoo supplying weekly
+stock references. Yahoo sector fallback uses index history and flags the monthly
+reference as approximate. Stock fallback uses bundled membership and Yahoo prices.
 
 ## Removed dependency: Fyers
 

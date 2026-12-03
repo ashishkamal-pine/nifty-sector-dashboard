@@ -9,7 +9,7 @@ timeframes. Runs on your machine, fetches live data on demand, needs no account.
 python app.py
 ```
 
-Opens <http://localhost:8765> and **loads live NSE data automatically**. Hit
+Opens <http://localhost:8765> and **requests market data automatically**. Hit
 **Refresh** for a fresh pull, or turn on **Auto-refresh** to update every 30 seconds.
 
 Two pages, linked by the tabs at the top:
@@ -27,6 +27,7 @@ no login, no token.
 |---|---|---|
 | Web dashboard | `Sector_Performance_Board.html` | The performance board |
 | Rotation graph | `RRG.html` + `rrg.py` | Relative Rotation Graph at `/rrg` |
+| In-memory cache | `store.py` | Stores and refreshes the board and RRG responses |
 | Server + fetcher | `app.py` | Serves the page and pulls live data on request |
 | Connectivity check | `diagnose.py` | Says whether this machine can actually reach NSE and Yahoo, step by step. Run it when the board says "NSE unreachable" |
 | NSE client probe | `probe_nse.py` | Asks NSE with several different clients to tell a fingerprint block apart from an IP block. Run it when `diagnose.py` reports 403 |
@@ -38,8 +39,7 @@ Data comes from two free, key-less sources, with NSE authoritative:
   weekly and monthly for all 11 sectors
 - **Constituent membership + prices → NSE** (`marketWatchApi`) — the live index
   constitution, with official previous close and 30-day change
-- **Weekly stock reference → Yahoo Finance** — the one figure NSE does not publish
-  for individual stocks
+- **Yahoo Finance** — weekly stock references, sparklines, RRG history, and fallback prices
 
 ## Document index
 
@@ -78,3 +78,5 @@ manual tracker that nothing read or wrote — was removed with them.
 Everything remains in git history at commit `37f06ed` and can be restored with
 `git checkout 37f06ed -- <file>`. The reasoning is recorded in
 [live-data-options.md](live-data-options.md).
+
+[Smart Money market map](smart-money.md)

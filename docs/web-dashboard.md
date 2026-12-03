@@ -4,7 +4,7 @@
 <http://localhost:8765>.
 
 It is a **pure view**: it holds no data of its own and does one thing — fetch
-`/api/live_data.json` and render it. There is no sample data, no manual entry and no
+the split board endpoints and render each response. There is no sample data, no manual entry and no
 configurable source. Opened as a `file://` path it will show "No data yet" and point
 you at `python app.py`.
 
@@ -107,26 +107,15 @@ rows that is imperceptible.
 
 ## The data path
 
-```js
-fetch('/api/live_data.json', {cache: 'no-store'})
-  → res.ok check
-  → res.json()
-  → require data.sectors && data.constituents
-  → replace state, re-render, stamp the age
-```
+The board renders `/api/sectors.json` first, then loads `/api/constituents.json` and
+`/api/sparks.json` in parallel. Each response updates its own state. The board reapplies
+sparklines when either the series or the corresponding rows arrive.
 
-While in flight the Refresh button reads "Loading..." and is disabled, and a `fetching`
-flag blocks re-entry — so a fetch slower than the 30s tick cannot overlap the next one.
-
-On failure it writes a red status line naming the error and telling you to start
-`app.py`; state is left untouched, so a failed auto-refresh does not blank out good data.
-
-**A refresh keeps you where you are.** If you are in a drill-down it re-renders that
-drill-down with the new numbers rather than bouncing you to the overview; it only
-returns to the overview if the selected sector disappeared from the payload.
-
-Validation is shallow — presence of the two top-level keys. Rows with wrong field names
-pass through and surface as `n/a`.
+The Refresh button is disabled until the sector request settles. Manual refresh forces
+a rebuild. Auto-refresh checks every 30 seconds and skips a tick while a load is in
+progress. A newer load supersedes any outstanding responses from an earlier load.
+The stage status shows which requests failed, and failed requests leave prior data in
+place.
 
 ## Sparklines
 

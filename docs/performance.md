@@ -44,7 +44,8 @@ outage cannot blank the board. The header shows what is still arriving.
 | > `max_stale` | too old to show; build and wait |
 
 Freshness windows reflect how fast each thing moves and what it costs: sectors 30s,
-constituents 45s, sparklines 90s, RRG 120s.
+constituents 45s, sparklines 90s, RRG 120s. Expired RRG entries rebuild before
+the response. Degraded sectors and constituents use a 10-second freshness window.
 
 **Single flight.** Concurrent requests for the same key produce one build, not several
 — verified with 8 simultaneous cold reads resulting in exactly 1 build. Without it,

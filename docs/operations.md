@@ -142,7 +142,7 @@ no API key, no login, no token, no config file.
 
 `11/11` from NSE is the good case — every sector on official values. If you instead see
 `! NSE unreachable ... falling back to Yahoo indices`, the board still works but
-weekly/monthly for most sectors becomes a constituent average, marked with `*`.
+sector returns come from Yahoo index history. The monthly reference is approximate.
 
 117 constituents rather than 119 is expected: two symbols in the universe no longer
 exist on Yahoo. See [app.md](app.md#symbol-handling).
@@ -168,7 +168,7 @@ path it shows "No data yet" and points you at `python app.py`.
 |---|---|---|
 | "No data yet" / `Could not load live data` | Server not started, or started in another folder | Run `python app.py` from the repo directory |
 | `! NSE unreachable` | NSE blocked the request | Usually transient — hit **Refresh** again. Fallback data is still shown, marked `*` |
-| Sector symbols show a `*` | Running on the Yahoo fallback | Check `source_sectors` in `/api/live_data.json` |
+| The board shows the Yahoo source banner | Running on the Yahoo fallback | Check `source` and `degraded` in `/api/sectors.json` |
 | `got 104/108 stocks` | Yahoo rate-limited or dropped a batch | Retry; if a symbol is permanently gone, add it to `SYMBOL_OVERRIDES` |
 | `OSError: Address already in use` | Port 8765 taken | Stop the other process, or change `PORT` in `app.py` |
 | Numbers look stale | Nothing has re-fetched since load | The header shows the data's age; hit **Refresh** or enable **Auto-refresh** |

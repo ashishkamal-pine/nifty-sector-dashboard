@@ -20,7 +20,7 @@ that does not send CORS headers. Neither NSE nor Yahoo Finance sends them.
 
 ```
 browser ──GET /────────────────► app.py ──► serves Sector_Performance_Board.html
-browser ──GET /api/live_data.json──► app.py ──► NSE + Yahoo ──► JSON back
+browser ──GET /api/sectors.json────► app.py ──► NSE + Yahoo ──► JSON back
 ```
 
 The page is served from `localhost:8765` and calls `localhost:8765` — **same origin,
@@ -30,44 +30,24 @@ and is not subject to CORS at all.
 That is also why no key or login is needed: neither NSE's public index endpoint nor
 Yahoo's chart endpoints require one, so there is no secret to store, expose, or renew.
 
-## Endpoints
+## HTTP routes
 
-| Route | Returns |
-|---|---|
-| `/` | `Sector_Performance_Board.html` |
-| `/api/live_data.json` | Fetches NSE + Yahoo **on request** and returns the payload |
-| `/rrg` | The Relative Rotation Graph page — see [rrg.md](rrg.md) |
-| `/api/rrg.json` | RRG data; takes `scope`, `name`, `tf`, `tail`, `bench`. Cached 120s |
-| `/live_data.json` | Alias for the same payload |
+| Route | Response | Freshness |
+|---|---|---|
+| `/`, `/index.html` | Sector performance board | |
+| `/rrg`, `/rrg.html` | Relative Rotation Graph | |
+| `/api/sectors.json` | Sector levels, references and source status | 30 seconds |
+| `/api/constituents.json` | Stock rows, fallback status and missing weekly count | 45 seconds |
+| `/api/sparks.json` | Sparkline series keyed by sector or stock symbol | 90 seconds |
+| `/api/rrg.json` | Rotation positions and tails for the selected scope, timeframe and benchmark | 120 seconds |
+| `/api/cache.json` | Cache keys and ages in seconds | |
+| `/api/live_data.json`, `/live_data.json` | Compatibility response assembled from the three cached board parts | |
 
-Bound to **`127.0.0.1`**, not `0.0.0.0` — not reachable from your network. It serves
-only these three routes, never the whole directory.
-
-## Payload
-
-The familiar shape plus three provenance fields:
-
-```json
-{
-  "generated_at": "2026-09-17T17:47:37",
-  "source": "NSE (official indices) + Yahoo (stocks)",
-  "source_sectors": "NSE allIndices (official)",
-  "note": "All sector figures are official NSE index values.",
-  "sectors":      [{"sector":"Bank","indexSymbol":"NIFTY BANK","approxWM":false,
-                    "prevD":56292.45,"prevW":56471.95,"prevM":57497.8,"ltp":56055.75}],
-  "constituents": [{"sector":"IT","symbol":"TCS",
-                    "prevD":2188.8,"prevW":2204.1,"prevM":2280.0,"ltp":2190.0}]
-}
-```
-
-Each sector and constituent row also carries `spark: {d, w, m}` (see below) and `tv`,
-the TradingView symbol used for the chart deep links — e.g. `NSE:CNXMETAL`, `NSE:TCS`.
-That mapping lives in `universe.py` (`TRADINGVIEW_INDEX`, `tradingview_symbol()`) so the
-browser never reconstructs a ticker.
-
-`generated_at` is when the **data** was fetched, not when the browser drew it — the
-header shows its age ("2s ago"), so a stale board is now visible as stale. That closes
-issue **F5**.
+The board requests sectors first, then requests constituents and sparklines in parallel.
+The split board routes can serve stale data while rebuilding in the background. Their
+default maximum stale age is 900 seconds. A cached Yahoo fallback for sectors or
+constituents is fresh for only 10 seconds. RRG requests past the freshness window wait
+for the rebuild. Manual Refresh uses `force=1` on the split routes and the RRG route.
 
 ## How the numbers are derived
 
@@ -84,15 +64,15 @@ That returns NSE's **live index membership** — not a hardcoded list — plus p
 NSE publishes **no weekly figure for individual stocks**, so that one value comes from
 Yahoo's `/v7/finance/spark`, batched 20 symbols per request (30+ returns HTTP 400),
 taking the close on or before 7 days back from real dated bars. Failed batches are
-retried 3 times; anything still unresolved is counted in `weekly_missing` and shown in
-the UI note rather than silently passing off the daily figure as weekly.
+retried up to three attempts. Each unresolved symbol is counted in `weekly_missing`,
+and its weekly reference uses the daily close.
 
 > Note the two NSE endpoints use **different index names**: `allIndices` says
 > "NIFTY FINANCIAL SERVICES", `marketWatchApi` wants "NIFTY FIN SERVICE".
 
 ### Sparkline series
 
-Each row also carries `spark: {d, w, m}` — three close-price series for the three
+The browser attaches `spark: {d, w, m}` to each matching row — three close-price series for the three
 timeframes, from Yahoo:
 
 | Key | Range / interval | Points |
@@ -129,12 +109,11 @@ This also fixes the index-identity problem: NSE returns the real
 
 NSE rejects plain scripted clients, so `app.py` sends full browser-style headers and
 primes a cookie from the homepage first. If NSE is unreachable the code falls back to
-the older Yahoo-index path (real index daily + constituent-averaged weekly/monthly,
-flagged with `approxWM: true` and a `*`), so the dashboard degrades instead of breaking.
+Yahoo index history. The reference close one calendar month back is approximate and
+Yahoo sector rows carry `approxWM: true`.
 
-A deliberate subtlety: `chartPreviousClose` is **not** used for `prevD`, because over a
-3-month range Yahoo reports the close at the *start* of the range, not yesterday's. A
-separate `range=1d` call supplies the true previous close.
+For Yahoo stock fallback, a separate one-day call supplies the previous close when
+available. The three-month history supplies weekly and monthly references.
 
 ## Symbol handling
 
@@ -158,9 +137,8 @@ Net: **181 constituent rows across 171 unique symbols**, 11 sectors.
 | **Auto-refresh** | Toggle; re-fetches every 30 seconds while on |
 
 The page fetches once on load, so it is populated before you touch anything.
-Auto-refresh polls from the browser, and each tick is a **full** fetch (~8 HTTP calls to
-NSE and Yahoo). At 30s that is roughly 240 upstream requests an hour, and it keeps
-polling outside market hours — worth turning off when you are not watching.
+Auto-refresh polls the split routes. Upstream requests depend on cache age. The
+interval also runs outside market hours.
 
 ## What it does *not* do
 

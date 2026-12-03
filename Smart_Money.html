@@ -1,0 +1,802 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Money | NIFTY Sector Dashboard</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0d0d;--panel:#171e26;--line:#2b3744;--ink:#eaf0f6;--muted:#a1afbd;--up:#70e0b2;--down:#ff9b99}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+a{color:inherit}
+
+
+
+
+main{max-width:1240px;margin:auto;padding:32px 20px 56px}
+header,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(32px,5vw,52px);letter-spacing:-.045em}h2{font-size:20px;margin:0 0 6px}
+p{margin:8px 0;color:var(--muted);line-height:1.55}section{margin-top:28px}
+button,select,input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+button,select{cursor:pointer}button:disabled{opacity:.6;cursor:wait}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--up);outline-offset:3px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;margin-top:14px}
+.card,.table-wrap{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.card{padding:16px}.card strong{display:block;margin:8px 0;font-size:26px;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.down{color:var(--down)}.toolbar{margin:14px 0}.filters{display:flex;gap:8px;flex-wrap:wrap}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:12px 14px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:13px}
+td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}tr:last-child td{border-bottom:0}
+td:nth-child(2),small{color:var(--muted)}td a{text-decoration:none;font-weight:650}td a:hover{text-decoration:underline}
+.status{min-height:24px}.empty{text-align:center!important;color:var(--muted)}
+
+.market-map{background:#080d0e;border:1px solid var(--line);padding:16px;border-radius:12px}
+.map-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.map-plot{width:100%;height:auto;display:block;background:#091214;border:1px solid var(--line)}
+.tile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;margin:8px 0 16px}
+.tile{padding:8px;text-align:left;border-color:currentColor;background:#0b1516;overflow-wrap:anywhere}
+.tile small{display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+#market-detail{min-height:50px}details{margin-top:24px}summary{cursor:pointer}
+
+
+main{max-width:1600px}h1{font-size:25px;text-transform:uppercase;letter-spacing:.03em}
+.market-map{background:#060a0b;padding:10px;border-radius:0;font-family:"IBM Plex Mono",Consolas,monospace}
+.market-map h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+.market-map .card{background:#091713;border-color:#176650;border-radius:5px;padding:12px}
+.market-map .card strong{font-size:23px}.market-map .card small:first-child{font-weight:bold;color:var(--ink)}
+.map-grid{position:relative;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(40px,10vw,148px);align-items:start}
+#connections{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2}
+#distribution{display:block;width:100%;height:105px;overflow:visible}
+#distribution circle{cursor:pointer;transition:cx .35s,cy .35s}
+#distribution circle.active{stroke:white;stroke-width:2;filter:drop-shadow(0 0 5px white)}
+.tile-grid{display:grid;grid-template-columns:1fr 1fr 1fr 1.2fr;gap:5px}
+.rank-column{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tile{position:relative;isolation:isolate;border-radius:5px;min-height:55px;overflow:hidden;font-size:12px}
+.tile.active{outline:1px solid white;box-shadow:0 0 12px currentColor;z-index:3}
+.tile strong{display:block;color:var(--ink)}.tile small{color:inherit}
+.rank-column:last-child .tile{min-height:150px;font-size:16px}
+.mini{position:absolute;inset:auto 0 0;width:100%;height:72%;opacity:.36;z-index:-1}
+#quote-float{position:absolute;z-index:4;max-width:260px;background:#0b1519;border:1px solid #597078;padding:10px;font-size:12px;line-height:1.5;pointer-events:none}
+#market-detail{font-size:12px}.map-plot{background:#060a0b}
+@media(max-width:719px){.map-grid{grid-template-columns:1fr;gap:16px}#connections,#quote-float{display:none}.rank-column:last-child .tile{min-height:90px}}
+
+
+main{padding:10px 12px 30px}
+main>header{background:#06090a;border:1px solid #253334;padding:10px 12px}
+main>header>div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:22px;font-weight:800}
+main>header p{margin:0;font-size:12px}
+.market-map{border-top:0;margin-top:0}
+#futures{grid-template-columns:repeat(3,minmax(0,1fr));min-height:100px}
+.map-grid>div{min-width:0}
+@media(max-width:480px){#futures{grid-template-columns:1fr}}
+.market-map .cards{margin-top:0;gap:8px}
+.market-map .card{min-height:100px;background:linear-gradient(165deg,#0b231b,#060c0d 68%)}
+.map-grid{gap:clamp(32px,9vw,145px);margin-top:8px}
+#map-status{font-size:11px;margin:6px 0}
+#distribution{height:96px}
+.plot-wrap{position:relative}
+#sector-labels{position:absolute;top:8px;left:9%;display:grid;gap:3px;pointer-events:none}
+.sector-label{background:#080f13e8;border:1px solid #243a3f;padding:2px 5px;font-size:10px;display:flex;justify-content:space-between;gap:8px}
+.tile{background:#071511;min-height:54px;padding:6px}
+.tile.down{background:#180c12}
+.tile strong{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:15px}
+.rank-column:last-child .tile strong{font-size:20px}
+@media(max-width:719px){.map-grid{gap:14px}}
+.plot-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.plot-controls select{padding:4px 7px;font-size:11px}
+#structure-detail{font-size:12px;height:3.1em;overflow:auto;color:#b4d3cb}
+.market-map .card small{display:block;margin-top:4px}
+.map-plot{height:clamp(270px,36vh,430px)}
+.market-map .tile{transition:box-shadow .16s,border-color .16s}
+  html{scrollbar-gutter:stable}
+  .dashboard-nav{max-width:1280px;margin:0 auto;padding:20px 16px 0}
+  .dashboard-nav .tabs{display:inline-flex;flex-wrap:wrap;max-width:100%;padding:2px;
+    background:#222426;border:1px solid #393c40;border-radius:8px}
+  .dashboard-nav a{font:600 13px/18px system-ui,sans-serif;white-space:nowrap;
+    padding:6px 12px;border-radius:5px;text-decoration:none;color:#c5c9ce}
+  .dashboard-nav a:hover,.dashboard-nav a[aria-current="page"]{background:#121416;color:#fff}
+</style>
+<style>
+#stock-detail{width:min(1280px,96vw);max-height:92vh;background:#0a1313;color:var(--ink);border:1px solid #345453;border-left:3px solid #26d5a4;border-radius:10px}
+#stock-detail::backdrop{background:#000b}
+.stock-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.stock-controls button{padding:5px 9px}
+.stock-controls [aria-pressed=true]{background:#28504d}
+.stock-detail-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(180px,1fr);gap:14px}
+#stock-candles{width:100%;height:clamp(260px,52vh,520px);display:block;background:#040808;touch-action:none}
+#stock-levels{border-left:1px solid var(--line);padding-left:12px}
+#stock-events{white-space:nowrap;overflow:auto;color:var(--muted);padding:8px 0}
+@media(max-width:720px){.stock-detail-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="dashboard-nav">
+  <nav class="tabs" aria-label="Dashboard">
+    <a href="/">Performance board</a>
+    <a href="/rrg">Rotation (RRG)</a>
+    <a href="/smart-money" aria-current="page">Smart Money</a>
+  </nav>
+</div>
+<main>
+<header><div><h1>Smart Money</h1><p>NSE F&amp;O stock displacement and intraday breadth.</p></div><button id="map-refresh">Refresh quotes</button></header>
+<section class="market-map" aria-label="NSE market map">
+<div id="futures" class="cards"></div>
+<p id="map-status" role="status">Loading NSE quotes…</p>
+<div class="map-grid" id="map-grid"><svg id="connections" aria-hidden="true"></svg><aside id="quote-float" hidden></aside>
+<div><div class="plot-controls"><h2>Intraday returns</h2><select id="trace-mode" aria-label="Visible traces"><option value="leaders">Ranked stocks</option><option value="all">All stocks</option><option value="selected">Selected stock</option></select></div><p id="breadth"></p><svg id="distribution" viewBox="0 0 600 105" aria-label="Stock return distribution"></svg><p id="structure-detail" aria-live="polite"></p><div class="plot-wrap"><div id="sector-labels" aria-label="Average stock returns by sector"></div><canvas id="market-plot" class="map-plot" width="780" height="520" aria-label="Observed stock returns since quote collection began" role="img"></canvas></div><p id="market-detail" aria-live="polite">Select a stock to inspect its quote.</p></div>
+<div><h2>Displacement leaders</h2><p>Move from previous close in units of average daily range.</p><div id="leaders" class="tile-grid"></div><h2>Displacement laggards</h2><div id="laggards" class="tile-grid"></div></div>
+</div>
+</section>
+<details id="delivery-panel"><summary>Institutional activity and delivery screener</summary>
+<button id="refresh">Refresh reports</button>
+<p id="status" class="status" role="status">Loading NSE reports…</p>
+<section aria-labelledby="institution-heading">
+<h2 id="institution-heading">Institutional activity</h2>
+<p>Provisional cash-market figures in ₹ crore.</p>
+<div class="cards" id="institutions"></div>
+</section>
+<section aria-labelledby="delivery-heading">
+<h2 id="delivery-heading">Delivery screener</h2>
+<p>Delivery is the share of traded quantity marked for delivery. Relative volume compares session volume with the average of up to four preceding sessions. These measures do not identify buyers or classify trades by aggressor side.</p>
+<div class="toolbar"><div class="filters">
+<input id="search" type="search" placeholder="Search symbol" aria-label="Search symbol">
+<select id="sector" aria-label="Sector"><option value="">All sectors</option></select>
+<select id="rank" aria-label="Sort by"><option value="rvol">Relative volume</option><option value="delivery">Delivery %</option><option value="turnover">Turnover</option><option value="change">Price change</option></select>
+</div><small id="count"></small></div>
+<div class="table-wrap"><table aria-label="Stock delivery metrics"><thead><tr><th scope="col">Symbol</th><th scope="col">Sector</th><th scope="col">Close (₹)</th><th scope="col">Change</th><th scope="col">Delivery</th><th scope="col">Rel. volume</th><th scope="col">Turnover (₹ cr)</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p><small>Coverage follows the dashboard’s bundled sector universe. Source: NSE daily security and delivery reports.</small></p>
+</section>
+</details>
+</main>
+<dialog id="stock-detail" aria-labelledby="stock-title">
+  <header><h2 id="stock-title"></h2><div class="stock-controls">
+    <a id="stock-full" target="_blank" rel="noopener noreferrer">Open full chart ↗</a>
+    <form method="dialog"><button aria-label="Close stock detail">×</button></form>
+  </div></header>
+  <p id="stock-price"></p>
+  <div class="stock-controls" id="stock-controls">
+    <button data-interval="1m">1m</button><button data-interval="5m">5m</button>
+    <button data-interval="15m">15m</button><button data-interval="60m">1H</button><button data-interval="1d">D</button>
+    <label><input type="checkbox" data-layer="block" checked> Order block</label>
+    <label><input type="checkbox" data-layer="gap" checked> Fair value gaps</label>
+    <label><input type="checkbox" data-layer="event" checked> Structure</label>
+    <label><input type="checkbox" data-layer="levels" checked> Liquidity</label>
+    <label><input type="checkbox" data-layer="vwap" checked> VWAP</label>
+    <label><input type="checkbox" data-layer="volume" checked> Volume</label>
+  </div>
+  <div class="stock-detail-grid">
+    <div><p id="stock-readout" role="status"></p><canvas id="stock-candles" aria-label="Candlestick and volume chart"></canvas>
+    <div id="stock-events"></div><small>Scroll to zoom · Drag to pan</small></div>
+    <aside id="stock-levels"></aside>
+  </div>
+</dialog>
+<script>
+const byId = id => document.getElementById(id);
+const fmt = new Intl.NumberFormat('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const numeric = value => value !== null && value !== '' && Number.isFinite(Number(value));
+const number = value => numeric(value) ? fmt.format(Number(value)) : '—';
+const signed = value => numeric(value) && Number(value) > 0 ? '+' + number(value) : number(value);
+const direction = value => Number(value) > 0 ? 'up' : Number(value) < 0 ? 'down' : '';
+let data;
+function element(tag, value, cls) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (cls) node.className = cls;
+  return node;
+}
+function renderRows() {
+  const query = byId('search').value.trim().toUpperCase();
+  const sector = byId('sector').value;
+  const rank = byId('rank').value;
+  const rows = (data?.rows || []).filter(row =>
+    row.symbol.includes(query) && (!sector || row.sectors.includes(sector)));
+  rows.sort((a,b) => (b[rank] ?? -Infinity) - (a[rank] ?? -Infinity) || a.symbol.localeCompare(b.symbol));
+  byId('count').textContent = data ? rows.length + ' stocks' : '';
+  byId('rows').replaceChildren(...rows.map(row => {
+    const tr = document.createElement('tr');
+    const symbol = element(row.tv ? 'a' : 'span', row.symbol);
+    if (row.tv) {
+      symbol.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(row.tv);
+      symbol.target = '_blank';
+      symbol.rel = 'noopener noreferrer';
+    }
+    const cell = document.createElement('td');
+    cell.append(symbol);
+    tr.append(cell, element('td', row.sectors.join(', ')), element('td', number(row.close)),
+      element('td', signed(row.change) + '%', direction(row.change)), element('td', number(row.delivery) + '%'),
+      element('td', row.rvol === null ? '—' : number(row.rvol) + '×'), element('td', number(row.turnover)));
+    return tr;
+  }));
+  if (!rows.length) {
+    const tr = document.createElement('tr');
+    const cell = element('td', data?.errors.delivery || (data ? 'No matching stocks.' : 'Delivery data pending.'), 'empty');
+    cell.colSpan = 7;
+    tr.append(cell);
+    byId('rows').append(tr);
+  }
+}
+function render() {
+  const cards = data.institutions.map(item => {
+    const card = element('div', '', 'card');
+    card.append(element('small', item.category + ' · ' + item.date),
+      element('strong', signed(item.netValue), direction(item.netValue)),
+      element('small', 'Buy ' + number(item.buyValue) + ' · Sell ' + number(item.sellValue)));
+    return card;
+  });
+  byId('institutions').replaceChildren(...(cards.length ? cards : [element('p', data.errors.institutions || 'No activity reported.')]));
+  const selected = byId('sector').value;
+  byId('sector').replaceChildren(new Option('All sectors', ''), ...data.sectors.map(sector => new Option(sector)));
+  byId('sector').value = data.sectors.includes(selected) ? selected : '';
+  renderRows();
+}
+async function load(force) {
+  byId('refresh').disabled = true;
+  byId('status').textContent = 'Loading NSE reports…';
+  try {
+    const response = await fetch('/api/smart-money.json' + (force ? '?force=1' : ''), {cache:'no-store'});
+    if (!response.ok) throw new Error('Could not load NSE reports.');
+    data = await response.json();
+    render();
+    byId('status').textContent = data.session ? 'Delivery session · ' + data.session : 'Delivery session unavailable';
+  } catch (error) {
+    byId('status').textContent = 'Could not refresh NSE reports. Try Refresh again.';
+  } finally {
+    byId('refresh').disabled = false;
+  }
+}
+byId('refresh').addEventListener('click', () => load(true));
+byId('search').addEventListener('input', renderRows);
+byId('sector').addEventListener('change', renderRows);
+byId('rank').addEventListener('change', renderRows);
+renderRows();
+byId('delivery-panel').addEventListener('toggle', () => {
+  if (byId('delivery-panel').open && !data) load(false);
+});
+
+let market;
+let selectedSymbol;
+const plot = byId('market-plot');
+const tileBySymbol = new Map();
+const dotBySymbol = new Map();
+const traceBySymbol = new Map();
+let pinnedSymbol;
+const viewKey = 'smart-money-view';
+const traceMode = byId('trace-mode');
+try {
+  const saved = JSON.parse(sessionStorage.getItem(viewKey));
+  if (saved && Array.from(traceMode.options).some(option => option.value === saved.mode)) {
+    traceMode.value = saved.mode;
+    pinnedSymbol = saved.symbol;
+  }
+} catch (error) {
+  // Session storage is optional.
+}
+function saveView() {
+  try {
+    sessionStorage.setItem(viewKey, JSON.stringify({mode:traceMode.value, symbol:pinnedSymbol}));
+  } catch (error) {
+    // The current view still works without storage.
+  }
+}
+let hoveredSymbol;
+function svg(tag, attributes) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+function bindQuote(node, symbol) {
+  node.addEventListener('pointerenter', () => { hoveredSymbol = symbol; highlight(); });
+  node.addEventListener('pointerleave', () => {
+    if (hoveredSymbol === symbol) hoveredSymbol = undefined;
+    highlight();
+  });
+  node.addEventListener('focus', () => { hoveredSymbol = symbol; highlight(); });
+  node.addEventListener('blur', () => {
+    if (hoveredSymbol === symbol) hoveredSymbol = undefined;
+    highlight();
+  });
+  node.addEventListener('click', () => {
+    pinnedSymbol = pinnedSymbol === symbol ? undefined : symbol;
+    saveView();
+    highlight();
+    refreshStructure();
+    if (node.tagName === 'BUTTON') openStock(symbol);
+  });
+}
+function drawDistribution(rows) {
+  const layer = byId('distribution');
+  const limit = rows.reduce((max, row) => Math.max(max, Math.abs(row.change)), 1);
+  const stacks = new Map();
+  const seen = new Set();
+  if (!layer.firstChild) layer.append(svg('path', {d:'M12 53H588 M300 5V101', stroke:'#435352'}));
+  for (const row of [...rows].sort((a,b) => a.change - b.change || a.symbol.localeCompare(b.symbol))) {
+    const x = 300 + row.change / limit * 280;
+    const bin = Math.round(x / 7);
+    const key = bin + ':' + Math.sign(row.change);
+    const stack = stacks.get(key) || 0;
+    stacks.set(key, stack + 1);
+    let dot = dotBySymbol.get(row.symbol);
+    if (!dot) {
+      dot = svg('circle', {r:3.2});
+      bindQuote(dot, row.symbol);
+      dotBySymbol.set(row.symbol, dot);
+      layer.append(dot);
+    }
+    dot.setAttribute('cx', x);
+    dot.setAttribute('cy', 53 - (Math.sign(row.change) || 1) * (4 + stack % 8 * 5.6));
+    dot.setAttribute('fill', row.change >= 0 ? '#20bd86' : '#e94368');
+    seen.add(row.symbol);
+  }
+  for (const [symbol, dot] of dotBySymbol) {
+    if (!seen.has(symbol)) { dot.remove(); dotBySymbol.delete(symbol); }
+  }
+}
+function miniTrace(row) {
+  const chart = svg('svg', {viewBox:'0 0 100 40', preserveAspectRatio:'none', class:'mini', 'aria-hidden':'true'});
+  const history = row.history;
+  if (history.length < 2) return chart;
+  const values = history.map(point => point[1]);
+  const low = Math.min(...values);
+  const span = Math.max(.01, Math.max(...values) - low);
+  const start = history[0][0];
+  const duration = history.at(-1)[0] - start;
+  const points = history.map(([time, value]) => (100 * (time - start) / duration) + ',' + (37 - 33 * (value - low) / span));
+  chart.append(svg('polygon', {points:'0,40 ' + points.join(' ') + ' 100,40', fill:'currentColor', opacity:'.26'}));
+  chart.append(svg('polyline', {points:points.join(' '), fill:'none', stroke:'currentColor'}));
+  return chart;
+}
+function drawConnections() {
+  const layer = byId('connections');
+  const frame = byId('map-grid').getBoundingClientRect();
+  const chart = plot.getBoundingClientRect();
+  const paths = [];
+  const chartTop = chart.top - frame.top;
+  const rail = chart.right - frame.left + 7;
+  const buckets = new Map();
+  if (matchMedia('(min-width: 720px)').matches) {
+    for (const point of traceBySymbol.values()) {
+      const bin = Math.round(point[1] * chart.height / plot.height / 4) * 4;
+      buckets.set(bin, (buckets.get(bin) || 0) + 1);
+    }
+  }
+  const maxCount = Math.max(1, ...buckets.values());
+  for (const [bin, count] of buckets) {
+    paths.push(svg('rect', {x:rail, y:chartTop + bin, width:8 + 43 * count / maxCount,
+      height:2.5, fill:bin < chart.height * 252 / plot.height ? '#24d79b' : '#f25273', opacity:'.62'}));
+  }
+  let active;
+  for (const [symbol, tile] of tileBySymbol) {
+    const point = traceBySymbol.get(symbol);
+    const bounds = tile.getBoundingClientRect();
+    if (!point || bounds.left <= chart.right) continue;
+    const x = chart.left - frame.left + point[0] * chart.width / plot.width;
+    const y = chart.top - frame.top + point[1] * chart.height / plot.height;
+    const endX = bounds.left - frame.left;
+    const endY = bounds.top - frame.top + bounds.height / 2;
+    const branch = Math.min(rail + 54, endX);
+    const bend = branch + (endX - branch) * .55;
+    const highlighted = symbol === selectedSymbol;
+    const path = svg('path', {d:'M'+x+' '+y+' H'+branch+' C'+bend+' '+y+' '+bend+' '+endY+' '+endX+' '+endY,
+      fill:'none', stroke:highlighted ? '#e9fffa' : tile.classList.contains('up') ? '#24d79b' : '#f25273',
+      opacity:highlighted ? 1 : selectedSymbol ? .13 : .36,
+      'stroke-width':highlighted ? 2 : 1, 'stroke-dasharray':highlighted ? 'none' : '5 5'});
+    if (highlighted) active = path;
+    else paths.push(path);
+  }
+  layer.replaceChildren(...paths, ...(active ? [active] : []));
+}
+
+function drawMarket(rows) {
+  traceBySymbol.clear();
+  const context = plot.getContext('2d');
+  const mode = byId('trace-mode').value;
+  const visible = rows.filter(row => row.symbol === selectedSymbol || mode === 'all' ||
+    (mode === 'leaders' && tileBySymbol.has(row.symbol)));
+  const points = visible.flatMap(row => row.history);
+  const session = market.as_of.slice(0, 10);
+  const start = Date.parse(session + 'T09:15:00+05:30') / 1000;
+  const close = Date.parse(session + 'T15:30:00+05:30') / 1000;
+  const end = Math.min(close, Math.max(start + 300, Date.parse(market.as_of) / 1000));
+  const bound = points.reduce((max, point) => Math.max(max, Math.abs(point[1])), 1);
+  const x = time => 54 + Math.min(1, Math.max(0, (time - start) / (end - start))) * 698;
+  const y = value => 252 - value / bound * 222;
+  const clock = new Intl.DateTimeFormat('en-GB', {timeZone:'Asia/Kolkata', hour:'2-digit', minute:'2-digit'});
+  context.clearRect(0, 0, plot.width, plot.height);
+  context.font = '14px monospace';
+  for (const value of [-bound, -bound / 2, 0, bound / 2, bound]) {
+    context.fillStyle = '#a1afbd';
+    context.fillText(value.toFixed(1) + '%', 3, y(value) + 4);
+    context.strokeStyle = value ? '#223639' : '#a1afbd';
+    context.beginPath();
+    context.moveTo(54, y(value));
+    context.lineTo(752, y(value));
+    context.stroke();
+  }
+  for (let tick = start; tick < end - 2700; tick += 3600) {
+    context.strokeStyle = '#1d2c31';
+    context.beginPath();
+    context.moveTo(x(tick), 30);
+    context.lineTo(x(tick), 474);
+    context.stroke();
+    context.fillStyle = '#a1afbd';
+    context.fillText(clock.format(tick * 1000), x(tick), 500);
+  }
+  for (const row of [...visible.filter(row => row.symbol !== selectedSymbol), ...visible.filter(row => row.symbol === selectedSymbol)]) {
+    const selected = row.symbol === selectedSymbol;
+    context.strokeStyle = selected ? '#fff' : row.change >= 0 ? '#23ca9070' : '#f45c7770';
+    context.fillStyle = context.strokeStyle;
+    context.lineWidth = selected ? 3 : 1;
+    context.beginPath();
+    row.history.forEach(([time, value], index) => {
+      if (index === 0) context.moveTo(x(time), y(value));
+      else context.lineTo(x(time), y(value));
+    });
+    context.stroke();
+    const last = row.history.at(-1);
+    if (last) {
+      const point = [x(last[0]), y(last[1])];
+      traceBySymbol.set(row.symbol, point);
+      context.fillRect(point[0] - 2, point[1] - 2, 4, 4);
+    }
+  }
+  if (points.length) {
+    context.fillStyle = '#a1afbd';
+    context.fillText(clock.format(end * 1000) + ' IST', 676, 500);
+  } else {
+    context.fillStyle = '#a1afbd';
+    context.fillText('Select a stock to see its session trace', 170, 226);
+  }
+}
+let structureRequest;
+async function refreshStructure() {
+  const symbol = pinnedSymbol;
+  const panel = byId('structure-detail');
+  if (!symbol) {
+    structureRequest = undefined;
+    panel.textContent = 'Pin a stock for 5-minute market structure.';
+    return;
+  }
+  const key = symbol + ':' + Math.floor(Date.parse(market.as_of) / 300000);
+  if (key === structureRequest) return;
+  structureRequest = key;
+  panel.textContent = symbol + ' · Loading 5-minute candles…';
+  try {
+    const response = await fetch('/api/market-structure.json?symbol=' + encodeURIComponent(symbol));
+    if (!response.ok) throw new Error('Candles unavailable');
+    const data = await response.json();
+    if (structureRequest !== key) return;
+    const zone = (label, value) => value ? label + ' ₹' + number(value.low) + '–' + number(value.high) : '';
+    const event = data.event;
+    panel.textContent = [symbol, data.count + ' closed 5m candles',
+      event ? event.kind + ' ' + event.direction + ' · ' + event.time.slice(11,16) : 'No confirmed break',
+      zone('Order block', data.block), zone('FVG', data.gap),
+      Object.keys(data.sweeps).length ? 'Sweeps ' + Object.keys(data.sweeps).join(', ') : '',
+      'Yahoo Finance'].filter(Boolean).join(' · ');
+  } catch (error) {
+    if (structureRequest !== key) return;
+    structureRequest = undefined;
+    panel.textContent = symbol + ' · Candles unavailable. Retrying with quotes.';
+  }
+}
+function highlight() {
+  if (!market) return;
+  selectedSymbol = hoveredSymbol || pinnedSymbol;
+  const row = market.rows.find(item => item.symbol === selectedSymbol);
+  const detail = row ? [
+    row.symbol, row.sectors.join(', '), '₹' + number(row.price),
+    signed(row.change) + '% today', signed(row.from_open) + '% from open',
+    row.displacement === null ? '' : 'Displacement ' + signed(row.displacement) + '×'
+  ].filter(Boolean).join(' · ') : 'Hover over a dot or tile. Click a tile to pin it.';
+  byId('market-detail').textContent = detail;
+  for (const [symbol, dot] of dotBySymbol) dot.classList.toggle('active', symbol === selectedSymbol);
+  for (const [symbol, tile] of tileBySymbol) {
+    tile.classList.toggle('active', symbol === selectedSymbol);
+    tile.setAttribute('aria-pressed', String(symbol === pinnedSymbol));
+  }
+  const tooltip = byId('quote-float');
+  const target = tileBySymbol.get(selectedSymbol) || dotBySymbol.get(selectedSymbol);
+  tooltip.hidden = !row || !target || !hoveredSymbol;
+  if (!tooltip.hidden) {
+    const frame = byId('map-grid').getBoundingClientRect();
+    const bounds = target.getBoundingClientRect();
+    tooltip.textContent = detail;
+    tooltip.style.left = Math.max(0, Math.min(frame.width - 260, bounds.left - frame.left + 10)) + 'px';
+    tooltip.style.top = bounds.bottom - frame.top + 5 + 'px';
+  }
+  drawMarket(market.rows);
+  drawConnections();
+}
+new ResizeObserver(drawConnections).observe(byId('map-grid'));
+function renderMarket() {
+  const rows = market.rows;
+  const scored = rows.filter(row => row.displacement !== null);
+  const advances = rows.filter(row => row.change > 0).length;
+  const declines = rows.filter(row => row.change < 0).length;
+  byId('breadth').textContent = advances + ' advancing · ' + declines + ' declining · ' +
+    (rows.length - advances - declines) + ' flat';
+  byId('futures').replaceChildren(...['NIFTY', 'BANKNIFTY', 'SENSEX'].map(symbol => {
+    const quote = market.futures.find(row => row.symbol === symbol);
+    const card = element('div', '', 'card');
+    card.append(element('small', symbol + ' FUT'));
+    if (quote) card.append(element('strong', signed(quote.change) + '%', direction(quote.change)),
+      element('small', '₹' + number(quote.price) + ' · ' + quote.expiry + ' · ' + (quote.source || 'NSE')));
+    if (quote?.delayed) card.append(element('small', 'Delayed · ' + quote.as_of.slice(11, 16) + ' IST'));
+    if (!quote) card.append(element('p', 'Quote unavailable'));
+    return card;
+  }));
+  const sectors = new Map();
+  for (const row of rows) {
+    for (const sector of row.sectors) {
+      const summary = sectors.get(sector) || {total:0, count:0};
+      summary.total += row.change;
+      summary.count += 1;
+      sectors.set(sector, summary);
+    }
+  }
+  const returns = [...sectors].map(([name, summary]) => [name, summary.total / summary.count])
+    .sort((a,b) => b[1] - a[1]);
+  byId('sector-labels').replaceChildren(...returns.map(([name, change]) => {
+    const label = element('div', '', 'sector-label');
+    label.append(element('span', name.toUpperCase()), element('strong', signed(change) + '%', direction(change)));
+    return label;
+  }));
+  drawDistribution(rows);
+  const previousTiles = new Map(tileBySymbol);
+  tileBySymbol.clear();
+  const focusSymbol = document.activeElement?.dataset.symbol;
+  for (const [id, sign] of [['leaders', 1], ['laggards', -1]]) {
+    const ranked = scored.filter(row => row.displacement * sign > 0)
+      .sort((a, b) => sign * (b.displacement - a.displacement)).slice(0, 20);
+    const columns = [ranked.slice(12), ranked.slice(7,12), ranked.slice(3,7), ranked.slice(0,3)];
+    byId(id).replaceChildren(...columns.map(group => {
+      const column = element('div', '', 'rank-column');
+      group.forEach(row => {
+        let button = previousTiles.get(row.symbol);
+        if (!button) {
+          button = element('button', '');
+          button.dataset.symbol = row.symbol;
+          bindQuote(button, row.symbol);
+        }
+        button.className = 'tile ' + direction(row.change);
+        button.replaceChildren(element('strong', row.symbol), miniTrace(row),
+          element('small', signed(row.change) + '% · ' + signed(row.displacement) + '×'),
+          element('small', '#' + (ranked.indexOf(row) + 1) + ' · ₹' + number(row.price)));
+        tileBySymbol.set(row.symbol, button);
+        column.append(button);
+      });
+      return column;
+    }));
+    if (!ranked.length) byId(id).replaceChildren(element('p', scored.length ? 'No qualifying moves.' : 'Waiting for 50-session ranges.'));
+  }
+  if (focusSymbol) tileBySymbol.get(focusSymbol)?.focus({preventScroll:true});
+  highlight();
+}
+let mapLoading = false;
+async function loadMap() {
+  if (mapLoading) return;
+  mapLoading = true;
+  byId('map-refresh').disabled = true;
+  try {
+    const response = await fetch('/api/market-map.json', {cache:'no-store'});
+    if (!response.ok) throw new Error('NSE snapshot unavailable');
+    market = await response.json();
+    renderMarket();
+    refreshStructure();
+    if (stockDialog.open) {
+      const row = market.rows.find(item => item.symbol === stockSymbol);
+      if (row) byId('stock-price').textContent = '₹' + number(row.price) + ' · ' + signed(row.change) + '%';
+      const minute = market.as_of.slice(0, 16);
+      if (minute !== stockQuoteMinute) loadCandles();
+    }
+    byId('map-status').textContent = (market.source || 'NSE snapshot') + ' · ' + market.as_of.slice(0, 10) + ' ' +
+      market.as_of.slice(11, 19) + ' IST · ' + market.rows.length + ' stocks · ' +
+      (market.backfilled ? market.backfilled + ' with Yahoo 5-minute history' : 'Collecting NSE snapshots') +
+      (market.mcp_updated_at ? ' · MCP ' + market.mcp_updated_at.slice(11, 16) + 'Z' : '') +
+      ' · Auto refresh 8s';
+  } catch (error) {
+    byId('map-status').textContent = market ? 'Refresh failed · showing last snapshot' : 'NSE snapshot unavailable';
+  } finally {
+    mapLoading = false;
+    byId('map-refresh').disabled = false;
+  }
+}
+const stockDialog = byId('stock-detail');
+const candleCanvas = byId('stock-candles');
+let stockSymbol, stockInterval, stockBars = [], stockSignals, stockQuoteMinute, stockRequest = 0;
+let candleCount = 90, candleOffset = 0, drag, cursor;
+const layerOn = name => document.querySelector('[data-layer="' + name + '"]').checked;
+
+function drawCandles() {
+  if (!stockDialog.open || !stockBars.length) return;
+  const width = candleCanvas.clientWidth, height = candleCanvas.clientHeight;
+  const ratio = devicePixelRatio || 1;
+  candleCanvas.width = width * ratio;
+  candleCanvas.height = height * ratio;
+  const ctx = candleCanvas.getContext('2d');
+  ctx.scale(ratio, ratio);
+  const end = stockBars.length - candleOffset;
+  const start = Math.max(0, end - candleCount);
+  const bars = stockBars.slice(start, end);
+  const high = Math.max(...bars.map(bar => bar[2]));
+  const low = Math.min(...bars.map(bar => bar[3]));
+  const margin = Math.max(.01, (high - low) * .08);
+  const right = width - 65, bottom = height - 22;
+  const floor = layerOn('volume') ? bottom * .8 : bottom;
+  const step = right / bars.length;
+  const y = price => 12 + (high + margin - price) / (high - low + 2 * margin) * (floor - 12);
+  const peak = Math.max(1, ...bars.map(bar => bar[5]));
+  ctx.font = '11px Consolas, monospace';
+  const guide = (label, price, color) => {
+    if (price < low || price > high) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, y(price), right, 1);
+    ctx.fillStyle = '#a9babc';
+    ctx.fillText(label, right + 3, y(price) + 3);
+  };
+  for (let i = 0; i <= 5; i++) {
+    const price = low + (high - low) * i / 5;
+    guide(number(price), price, '#233034');
+  }
+  for (const [key, name, color] of [['block','Order block','#28d2ac'], ['gap','FVG','#9e89ff']]) {
+    const zone = stockSignals?.[key];
+    if (!zone || !layerOn(key) || zone.high < low || zone.low > high) continue;
+    const top = y(Math.min(high, zone.high));
+    ctx.fillStyle = color + '44';
+    ctx.fillRect(0, top, right, y(Math.max(low, zone.low)) - top);
+    ctx.fillStyle = color;
+    ctx.fillText(name, 8, top + 12);
+  }
+  if (layerOn('levels')) {
+    for (const [name, price] of Object.entries(stockSignals?.levels || {})) guide(name, price, '#a67f36');
+  }
+  const events = new Map((stockSignals?.events || []).map(event => [event.time, event]));
+  bars.forEach(([time, open, max, min, close, volume], i) => {
+    const x = (i + .5) * step;
+    const color = close >= open ? '#27c9a4' : '#f06470';
+    const body = Math.max(1, step * .66);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y(max), 1, Math.max(1, y(min) - y(max)));
+    ctx.fillRect(x - body / 2, y(Math.max(open, close)), body, Math.max(1, Math.abs(y(open) - y(close))));
+    if (layerOn('volume')) {
+      const size = volume / peak * (bottom - floor);
+      ctx.fillStyle = color + '88';
+      ctx.fillRect(x - body / 2, bottom - size, body, size);
+    }
+    if (layerOn('event') && events.has(time)) ctx.fillText(events.get(time).kind, x, Math.max(12, y(max) - 5));
+    if (i % Math.max(1, Math.ceil(bars.length / 6)) === 0) {
+      ctx.fillStyle = '#a9babc';
+      ctx.fillText(stockInterval === '1d' ? time.slice(5,10) : time.slice(11,16), x, height - 6);
+    }
+  });
+  if (layerOn('vwap') && stockInterval !== '1d') {
+    let day, value = 0, quantity = 0;
+    ctx.beginPath();
+    stockBars.slice(0, end).forEach(([time, , high, low, close, volume], i) => {
+      const reset = day !== time.slice(0,10);
+      if (reset) { day = time.slice(0,10); value = 0; quantity = 0; }
+      value += (high + low + close) / 3 * volume;
+      quantity += volume;
+      if (i < start || !quantity) return;
+      const x = (i - start + .5) * step;
+      const point = Math.max(12, Math.min(floor, y(value / quantity)));
+      if (reset || i === start) ctx.moveTo(x, point);
+      else ctx.lineTo(x, point);
+    });
+    ctx.strokeStyle = '#899fff';
+    ctx.stroke();
+  }
+  const index = cursor === undefined ? bars.length - 1 : Math.max(0, Math.min(bars.length - 1, Math.floor(cursor / step)));
+  const [time, open, max, min, close, volume] = bars[index];
+  if (cursor !== undefined) {
+    ctx.fillStyle = '#bccbd188';
+    ctx.fillRect((index + .5) * step, 0, 1, bottom);
+  }
+  byId('stock-readout').textContent = [time.slice(0,16).replace('T',' '), 'O '+number(open),
+    'H '+number(max), 'L '+number(min), 'C '+number(close), 'V '+volume.toLocaleString('en-IN')].join(' · ');
+}
+
+async function loadCandles() {
+  const request = ++stockRequest;
+  const symbol = stockSymbol, interval = stockInterval;
+  stockQuoteMinute = market.as_of.slice(0, 16);
+  if (!stockBars.length) byId('stock-readout').textContent = 'Loading candles…';
+  for (const button of byId('stock-controls').querySelectorAll('[data-interval]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.interval === interval));
+  }
+  const get = async timeframe => {
+    const response = await fetch('/api/market-structure.json?' + new URLSearchParams({symbol, interval:timeframe}));
+    if (!response.ok) throw new Error('Candles unavailable');
+    return response.json();
+  };
+  try {
+    const candles = get(interval);
+    const [chart, signals] = await Promise.all([candles, interval === '5m' ? candles : get('5m').catch(() => null)]);
+    if (request !== stockRequest || !stockDialog.open) return;
+    stockBars = chart.candles;
+    stockSignals = signals;
+    candleOffset = Math.min(candleOffset, Math.max(0, stockBars.length - 1));
+    byId('stock-full').href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(chart.tv || 'NSE:' + symbol);
+    const zone = (name, item) => item ? name + ' ₹' + number(item.low) + '–' + number(item.high) : '';
+    const event = signals?.event;
+    const levels = [event ? event.kind + ' ' + event.direction + ' · ' + event.time.slice(11,16) : 'No confirmed break',
+      zone('Order block', signals?.block), zone('Fair value gap', signals?.gap),
+      ...Object.entries(signals?.levels || {}).map(([name, price]) => name + ' ₹' + number(price)),
+      ...Object.entries(signals?.sweeps || {}).map(([name, time]) => name + ' swept · ' + time.slice(11,16)),
+      'Yahoo Finance · Completed candles'];
+    byId('stock-levels').replaceChildren(element('h2', 'Levels · 5m'), ...levels.filter(Boolean).map(value => element('p', value)));
+    byId('stock-events').textContent = (signals?.events || []).map(item =>
+      item.time.slice(11,16) + ' ' + item.kind + ' ' + item.direction).join('   ·   ');
+    if (stockBars.length) drawCandles();
+    else byId('stock-readout').textContent = 'No completed candles for this timeframe.';
+  } catch (error) {
+    if (request === stockRequest) byId('stock-readout').textContent = 'Candles unavailable. Choose a timeframe to retry.';
+  }
+}
+
+function openStock(symbol) {
+  const row = market.rows.find(item => item.symbol === symbol);
+  if (!row) return;
+  stockSymbol = symbol;
+  stockInterval = '5m';
+  stockBars = [];
+  stockSignals = undefined;
+  candleCount = 90;
+  candleOffset = 0;
+  cursor = undefined;
+  candleCanvas.width = candleCanvas.width;
+  byId('stock-title').textContent = [symbol, ...row.sectors].join(' · ');
+  byId('stock-price').textContent = '₹' + number(row.price) + ' · ' + signed(row.change) + '%';
+  byId('stock-full').href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent('NSE:' + symbol);
+  byId('stock-levels').replaceChildren();
+  byId('stock-events').textContent = '';
+  stockDialog.showModal();
+  loadCandles();
+}
+byId('stock-controls').addEventListener('click', event => {
+  const interval = event.target.dataset.interval;
+  if (!interval) return;
+  stockInterval = interval;
+  candleOffset = 0;
+  stockBars = [];
+  candleCanvas.width = candleCanvas.width;
+  loadCandles();
+});
+byId('stock-controls').addEventListener('change', drawCandles);
+candleCanvas.addEventListener('wheel', event => {
+  if (!stockBars.length) return;
+  event.preventDefault();
+  candleCount = Math.max(10, Math.min(stockBars.length, candleCount + Math.sign(event.deltaY) * 10));
+  drawCandles();
+}, {passive:false});
+candleCanvas.addEventListener('pointerdown', event => {
+  drag = [event.clientX, candleOffset];
+  candleCanvas.setPointerCapture(event.pointerId);
+});
+candleCanvas.addEventListener('pointermove', event => {
+  cursor = event.offsetX;
+  if (drag && stockBars.length) {
+    const step = (candleCanvas.clientWidth - 65) / Math.min(candleCount, stockBars.length);
+    candleOffset = Math.max(0, Math.min(stockBars.length - 1, drag[1] + Math.round((event.clientX - drag[0]) / step)));
+  }
+  drawCandles();
+});
+candleCanvas.addEventListener('lostpointercapture', () => { drag = undefined; });
+candleCanvas.addEventListener('pointerleave', () => { cursor = undefined; drawCandles(); });
+new ResizeObserver(drawCandles).observe(candleCanvas);
+stockDialog.addEventListener('close', () => { stockRequest++; });
+byId('map-refresh').addEventListener('click', loadMap);
+traceMode.addEventListener('change', () => { saveView(); highlight(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    hoveredSymbol = undefined;
+    requestAnimationFrame(highlight);
+    loadMap();
+  }
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) requestAnimationFrame(highlight);
+});
+setInterval(() => { if (!document.hidden) loadMap(); }, 8000);
+loadMap();
+</script>
+</body>
+</html>

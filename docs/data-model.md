@@ -82,41 +82,23 @@ Both row types share the same five fields:
 
 Percent change, everywhere: `(ltp - prev) / prev * 100`.
 
-## `/api/live_data.json` payload
+## Board API payloads
 
-Built by `app.py` → `build_payload()`, consumed by the dashboard. Nothing is written to
-disk — this exists only in the HTTP response.
-
-```json
-{
-  "generated_at": "2026-09-17T17:47:37",
-  "source": "NSE (official indices) + Yahoo (stocks)",
-  "source_sectors": "NSE allIndices (official)",
-  "note": "All sector figures are official NSE index values.",
-  "sectors": [
-    {"sector":"Bank","indexSymbol":"NIFTY BANK","approxWM":false,
-     "prevD":56292.45,"prevW":56471.95,"prevM":57497.8,"ltp":56055.75,
-     "spark":{"d":[56290.1,...],"w":[56102.4,...],"m":[57344.9,...]}}
-  ],
-  "constituents": [
-    {"sector":"IT","symbol":"TCS",
-     "prevD":2188.8,"prevW":2204.1,"prevM":2280.0,"ltp":2190.0,
-     "spark":{"d":[2187.2,...],"w":[2201.0,...],"m":[2265.5,...]}}
-  ]
-}
-```
-
-| Field | Purpose |
+| Route | Fields |
 |---|---|
-| `generated_at` | When the **data** was fetched. The header shows its age, so staleness is visible |
-| `source` / `source_sectors` | Which path ran — official NSE or the Yahoo fallback |
-| `note` | Human-readable summary of the above |
-| `approxWM` | Per sector: `true` if weekly/monthly is a constituent average |
-| `spark` | `{d, w, m}` — three 32-point close series for the sparklines (Yahoo) |
-| `tv` | TradingView symbol for the chart deep link (`NSE:TCS`, `NSE:CNXMETAL`) |
+| `/api/sectors.json` | `generated_at`, `source`, `note`, `reason`, `degraded`, `sectors`, `cache` |
+| `/api/constituents.json` | `generated_at`, `weekly_missing`, `degraded`, `constituents`, `cache` |
+| `/api/sparks.json` | `generated_at`, `covers`, `sectors`, `constituents`, `cache` |
 
-All floats are rounded to 2dp. The dashboard validates only that `sectors` and
-`constituents` exist.
+Sector rows carry `sector`, `indexSymbol`, `approxWM`, `ltp`, `prevD`, `prevW`,
+`prevM` and `tv`. Constituent rows carry `sector`, `symbol`, the same price fields and
+`tv`. Sparkline responses map sector names and stock symbols to `{d, w, m}` series.
+The browser merges those series into the corresponding rows. `cache` includes
+`state` and `age` in seconds.
+
+The compatibility route `/api/live_data.json` attaches `spark` to each row server-side.
+Its `source_sectors` and `source_constituents` fields are hard-coded NSE labels. Read
+`source` and `degraded` from the split routes to check actual provenance.
 
 ## Where the reference closes come from
 
@@ -129,13 +111,15 @@ All floats are rounded to 2dp. The dashboard validates only that `sectors` and
 | `prevW` | `oneWeekAgoVal` |
 | `prevM` | `oneMonthAgoVal` |
 
-**Sectors (fallback, Yahoo)** — `prevD` from a `range=1d` call's `chartPreviousClose`;
-`prevW`/`prevM` from index history where it exists, otherwise an equal-weighted
-constituent average rescaled as `ltp / (1 + avg_pct/100)`.
+**Sectors (fallback, Yahoo)** use index history. The latest close supplies `ltp`.
+The preceding observation supplies `prevD`, and weekly and monthly references use
+the last close on or before seven days or one calendar month back. The monthly value
+is flagged as approximate.
 
-**Constituents (Yahoo)** — the close on or before 1, 7 and 30 calendar days back,
-walked backwards through real dated bars from a `range=3mo&interval=1d` fetch. Walking
-real dates skips weekends and market holidays automatically.
+**Constituents (primary)** use NSE's last price and previous close, plus a monthly
+reference reconstructed from NSE's 30-day change. Yahoo supplies the weekly close.
+Missing weekly references use the daily close and are counted in `weekly_missing`.
 
-> `chartPreviousClose` is deliberately **not** used for constituent `prevD`: over a
-> 3-month range Yahoo reports the close at the *start* of the range, not yesterday's.
+**Constituents (fallback, Yahoo)** use bundled membership, one-day quote metadata for
+the last price and previous close when available, and daily history for weekly and
+monthly references.

@@ -11,86 +11,36 @@ Every part of this project agrees on a single row shape:
 Percent change is always `LTP / reference_close - 1`, and the active timeframe just
 selects *which* reference close to divide by. That is the entire model.
 
-## Component map
+## Request flow
 
-```
-    ┌────────────────────────────┐     ┌────────────────────────┐
-    │  NSE                       │     │  Yahoo Finance         │
-    │  /api/allIndices           │     │  /v7/finance/spark     │
-    │  /…marketWatchApi          │     │  weekly reference only │
-    └─────────────┬──────────────┘     └───────────┬────────────┘
-                  │ 11 sectors D+W+M               │ 171 stocks
-                  │ 181 constituents D+M           │ 1 field each
-                  └───────────────┬────────────────┘
-                                   │
-                        ┌──────────▼──────────┐
-                        │      app.py         │
-                        │  fetch + shape      │
-                        │  serve on :8765     │
-                        └──────────┬──────────┘
-                                   │  same-origin HTTP
-                        ┌──────────▼───────────────────┐
-                        │ Sector_Performance_Board.html│
-                        │   (browser)                  │
-                        └──────────────────────────────┘
-```
+The browser loads the performance board at `/` or the Relative Rotation Graph at
+`/rrg`. Both pages fetch JSON from the same loopback server. Python handles the
+upstream requests to NSE and Yahoo Finance.
 
-## Why `app.py` is both server and fetcher
+1. The board requests `/api/sectors.json` and renders the sector grid.
+2. It requests `/api/constituents.json` and `/api/sparks.json` in parallel. It merges
+   sparkline series by sector or symbol whenever either response arrives.
+3. The rotation page requests `/api/rrg.json` for the selected scope and benchmark.
+   It refreshes every two minutes while visible.
 
-A browser refuses to read a cross-origin response unless the server sends
-`Access-Control-Allow-Origin`. Neither NSE nor Yahoo sends it, so the page cannot call
-them directly — this is a browser rule, not an authentication problem, and no API key
-or login would change it.
+`store.py` keeps the results in memory. Board refreshes can receive a cached response
+while the server rebuilds it. Expired RRG entries are rebuilt before the response.
+See [HTTP routes](app.md#http-routes) for the freshness windows.
 
-`app.py` dissolves the issue by serving the page and the data from the **same origin**:
+## Data sources and fallback
 
-```
-browser ──GET /──────────────────► app.py  →  the HTML
-browser ──GET /api/live_data.json─► app.py  →  calls NSE + Yahoo  →  JSON
-```
+NSE supplies sector levels and reference closes, plus live stock membership, last
+prices, previous closes and 30-day changes. Yahoo supplies weekly stock references,
+sparklines and RRG history. If a stock's weekly reference is missing, the board
+payload substitutes its daily reference and increments `weekly_missing`.
 
-The browser only ever talks to `localhost:8765`. NSE and Yahoo are called by Python,
-which is not a browser and is not subject to CORS at all. That single indirection is
-what makes a no-account, no-key setup possible.
+If NSE supplies no sector rows, the server uses Yahoo index history for sector
+returns and flags the monthly reference as approximate. If NSE supplies no stock
+rows, the server uses Yahoo stock data with the membership snapshot in `universe.py`.
+A partial NSE response can leave some sectors or stocks missing.
 
-## Sequence of a refresh
-
-1. Browser `GET /api/live_data.json`.
-2. **Sectors** — prime a cookie from the NSE homepage, then one call to
-   `/api/allIndices`. Per index it yields `last`, `previousClose`, `oneWeekAgoVal` and
-   `oneMonthAgoVal` — official levels for all three timeframes.
-3. **Constituents** — one call per sector to `marketWatchApi`, giving NSE's *live index
-   membership* plus `lastPrice`, `previousClose` and `perChange30d` per stock. `prevM`
-   is reconstructed from that percentage.
-4. **Weekly stock reference** — the only gap NSE leaves. The resulting symbol list goes
-   to Yahoo in batches of 20, and the close on or before 7 days back is taken from real
-   dated bars. Symbols with no weekly are counted in `weekly_missing`, never silently
-   substituted.
-5. Shape into `{generated_at, source, sectors[], constituents[]}` and return.
-6. Browser replaces state, re-renders, and stamps the data's age in the header.
-
-Typical end-to-end: **about 5 seconds**, roughly 22 HTTP calls (12 NSE + 9 Yahoo).
-
-## Fallback behaviour
-
-If NSE is unreachable — it blocks scripted clients aggressively — `app.py` falls back
-to Yahoo's `^CNX*` index symbols. Yahoo has live levels for all 11 but daily *history*
-for only about three, so in fallback mode weekly/monthly for the remainder is derived
-from an equal-weighted constituent average, rescaled onto the index level. Those rows
-carry `approxWM: true` and a `*` on the symbol.
-
-The payload's `source_sectors` field always states which path ran, so an approximation
-is never silent.
-
-## Boundaries and coupling
-
-- **Loose: HTML ↔ JSON.** The dashboard renders any payload with `sectors` and
-  `constituents`. It is not tied to NSE or Yahoo; swapping the data source means
-  changing only `app.py`.
-- **Single source of truth: `universe.py`.** Sector membership, Yahoo symbol overrides
-  and NSE index names all live in one file.
-- **The HTML holds no data.** It is a pure view — no sample data, no manual entry — so
-  it cannot disagree with `universe.py`.
+The [split route payloads](data-model.md#board-api-payloads) carry source and fallback
+information. Both HTML pages are served by `app.py`.
 
 ## What changed from the original design
 

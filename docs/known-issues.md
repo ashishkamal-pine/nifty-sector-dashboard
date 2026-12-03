@@ -26,11 +26,11 @@ version pinning possible and no deprecation warning to watch.
 For a personal sector board this is an acceptable trade for "no account, no key". For
 anything you trade real money on, a licensed feed is the honest answer.
 
-### R3. No retry or backoff
+### R3. Partial responses can leave gaps
 
-A failed Yahoo batch is logged and skipped (`app.py` `fetch_bars`), so a transient
-error silently drops ~20 stocks from that refresh. The `got N/108 stocks` line is the
-only signal. Hitting **Refresh** again is the workaround.
+Yahoo price-history batches have bounded retries. An exhausted batch can leave
+symbols missing. NSE constituent requests run per sector, so a failed request can
+leave that sector's drill-down empty when other sectors succeeded.
 
 ### R4. Data is delayed
 
@@ -43,13 +43,9 @@ as the live market price.
 
 ### D1. Weekly stock references depend on Yahoo
 
-NSE publishes no weekly figure for individual stocks, so `prevW` comes from Yahoo. If a
-symbol cannot be resolved there, its weekly falls back to the daily reference — but the
-count is reported in `weekly_missing` and surfaced in the UI note, so it is never
-silent. Verified 171/171 resolving as of 2026-09-17.
-
-Yahoo batches do fail transiently (502/429); each is retried three times before being
-given up on.
+When a weekly reference is missing, the stock's previous daily close becomes its
+weekly reference. The constituents API reports the number of affected symbols in
+`weekly_missing`. The board does not mark the affected rows individually.
 
 ### D2. Duplicate stocks span sectors
 
@@ -59,24 +55,20 @@ genuinely are members of several indices — but it means those names influence 
 sector rows, and in fallback mode the Bank / PSU Bank / Fin Service averages are
 correlated by construction.
 
-### D3. Equal-weighted fallback is not an index
+### D3. Yahoo fallback uses different reference dates
 
-Only in the Yahoo fallback path: weekly/monthly becomes a plain arithmetic mean of
-constituent moves, so a small-cap counts as much as Reliance. NSE indices are free-float
-market-cap weighted. Flagged with `approxWM` and a `*`, so it is visible — but it is an
-approximation, not the index.
-
+Sector returns use Yahoo index history. The monthly reference uses the latest
+close on or before the same calendar date in the previous month and can differ from
+NSE's reference. Stock fallback uses the bundled membership snapshot.
 
 ---
 
 ## Fragility
 
-### F1. HTML injection is no longer reachable
+### F1. Some rendering uses HTML templates
 
-The dashboard still renders with unescaped template literals into `innerHTML`, but the
-arbitrary-URL input was removed, so the only source it reads is `app.py` on loopback.
-Worth remembering if a configurable source is ever reintroduced.
-
+The board interpolates data into `innerHTML`. The server is local, and some values
+in its payload originate from upstream providers.
 
 ---
 
@@ -97,7 +89,7 @@ These applied to the removed Fyers pipeline and no longer exist:
 
 | Was | Why it is gone |
 |---|---|
-| Server exposed the access token to the network and to any website (wildcard CORS, `0.0.0.0` bind, whole-directory serving) | No token exists; `app.py` binds `127.0.0.1` and serves 3 routes |
+| Server exposed the access token to the network and to any website (wildcard CORS, `0.0.0.0` bind, whole-directory serving) | No token exists; `app.py` binds to loopback |
 | Plaintext `access_token.txt`, one `git add -A` from disclosure | No credentials of any kind |
 | Daily interactive broker login | No account needed |
 | Weekly/monthly meaningless until ~30 days of history accumulated | NSE supplies official W/M directly |

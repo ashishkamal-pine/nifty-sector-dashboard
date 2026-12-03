@@ -43,6 +43,9 @@ import http.cookiejar
 import http.server
 import socketserver
 import webbrowser
+
+import smart_money
+import market_map
 import rrg
 from store import Store
 from universe import (SECTORS, YAHOO_INDEX, NSE_INDEX, NSE_CONSTITUENT_INDEX,
@@ -65,6 +68,7 @@ FRESH = {"sectors": 30, "constituents": 45, "sparks": 90, "rrg": 120}
 # normal window would keep answering "still Yahoo" for 30-45s without asking.
 DEGRADED_FRESH = 10
 SPARK_URL = "https://query2.finance.yahoo.com/v7/finance/spark"
+NSE_MCP_URL = "https://mcp.nseindia.in/cmmkt/mcp"
 BATCH_SIZE = 20           # symbols per request; 30+ returns HTTP 400
 RANGE = "3mo"             # enough bars to derive weekly and monthly references
 
@@ -188,6 +192,23 @@ def _nse_opener():
     with op.open(req, timeout=TIMEOUT) as r:     # prime cookies
         r.read()
     return op
+
+
+def fetch_institutional_activity():
+    url = "https://www.nseindia.com/api/fiidiiTradeReact"
+    request = urllib.request.Request(url, headers=_NSE_API)
+    with _nse_opener().open(request, timeout=TIMEOUT) as response:
+        body = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+    rows = json.loads(body)
+    if not isinstance(rows, list):
+        raise ValueError("Unexpected NSE institutional activity response")
+    return rows
+
+
+def build_smart_money():
+    return smart_money.build(fetch_institutional_activity)
 
 
 def fetch_nse_sectors(op):
@@ -434,6 +455,41 @@ def yahoo_sector_rows():
     return rows
 
 
+def mcp_sector_rows():
+    """Overlay current official NSE index levels from the free MCP feed."""
+    payload = nse_mcp_call("cm_get_live_indices", {"group": "all", "nameFilter": ""})
+    items = [item for group in (payload.get("indices") or {}).values() for item in group]
+    by_name = {item.get("indexName"): item for item in items}
+    aliases = {"Bank": "NIFTY BANK", "IT": "NIFTY IT", "Auto": "NIFTY AUTO",
+               "Pharma": "NIFTY PHARMA", "FMCG": "NIFTY FMCG", "Metal": "NIFTY METAL",
+               "Energy": "NIFTY ENERGY", "Realty": "NIFTY REALTY", "Media": "NIFTY MEDIA",
+               "PSU Bank": "NIFTY PSU BANK"}
+    rows = []
+    for sector, name in aliases.items():
+        item = by_name.get(name)
+        if not item:
+            continue
+        rows.append({"sector": sector, "indexSymbol": name, "approxWM": True,
+                     "prevD": round(float(item["previousClose"]), 2),
+                     "prevW": round(float(item["previousClose"]), 2),
+                     "prevM": round(float(item["previousClose"]), 2),
+                     "ltp": round(float(item["last"]), 2),
+                     "tv": TRADINGVIEW_INDEX.get(sector)})
+    return rows, payload.get("updatedAt")
+
+
+def mcp_latest_stock_changes(symbols):
+    """Small latest-price overlay for RRG constituent points."""
+    def one(symbol):
+        try:
+            stock = nse_mcp_call("cm_get_stock_quote", {"symbol": symbol})["stock"]
+            return symbol, float(stock["perChange"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return symbol, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        return {symbol: change for symbol, change in pool.map(one, symbols) if change is not None}
+
+
 def yahoo_constituent_rows():
     """Offline membership + Yahoo prices. Used only when NSE is unreachable."""
     ymap = {}
@@ -469,6 +525,25 @@ def yahoo_constituent_rows():
             "prevM": round(prevM, 2), "ltp": round(float(ltp), 2),
             "tv": tradingview_symbol(sym),
         })
+    return rows
+
+
+def mcp_constituent_rows():
+    """Use MCP quotes for every bundled symbol, with Yahoo period references."""
+    market = market_map_mcp_primary()
+    if not market:
+        return []
+    refs = {row["symbol"]: row for row in yahoo_constituent_rows()}
+    rows = []
+    for row in market["rows"]:
+        reference = refs.get(row["symbol"], {})
+        for sector in row.get("sectors") or []:
+            rows.append({"sector": sector, "symbol": row["symbol"],
+                         "prevD": round(row["previous"], 2),
+                         "prevW": round(reference.get("prevW") or row["previous"], 2),
+                         "prevM": round(reference.get("prevM") or row["previous"], 2),
+                         "ltp": round(row["price"], 2),
+                         "tv": tradingview_symbol(row["symbol"]), "mcp": True})
     return rows
 
 
@@ -537,6 +612,16 @@ def build_sectors():
         try:
             sectors = yahoo_sector_rows()
             degraded = bool(sectors)
+            try:
+                mcp_rows, mcp_updated = mcp_sector_rows()
+                mcp_by_sector = {row["sector"]: row for row in mcp_rows}
+                for row in sectors:
+                    live = mcp_by_sector.get(row["sector"])
+                    if live:
+                        row.update({"prevD": live["prevD"], "ltp": live["ltp"],
+                                    "indexSymbol": live["indexSymbol"], "mcp": True})
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
             if degraded:
                 print(f"  falling back to Yahoo for {len(sectors)} sector indices")
         except Exception as e:
@@ -546,11 +631,10 @@ def build_sectors():
     if nse:
         source, note = "NSE (official indices)", "All sector figures are official NSE index values."
     elif degraded:
-        source = "Yahoo (NSE unreachable)"
-        note = ("NSE could not be reached, so these are Yahoo index levels. Daily and "
-                "weekly are accurate to about 0.2%; the monthly figure is approximate "
-                "because NSE's own one-month reference date is not available. "
-                "Constituent lists come from the bundled snapshot, not live NSE.")
+        source = "NSE MCP + Yahoo history"
+        note = ("Current sector levels come from NSE MCP. Yahoo supplies the historical "
+                "references because the direct NSE web endpoint is unavailable. "
+                "The MCP feed is delayed and the bundled sector list is used for coverage.")
     else:
         source = "NSE unreachable"
         note = (f"NSE unreachable - {reason} Yahoo could not fill in either. "
@@ -598,10 +682,15 @@ def build_constituents():
     degraded = False
     if not constituents:
         try:
-            constituents = yahoo_constituent_rows()
+            try:
+                constituents = mcp_constituent_rows()
+            except Exception:
+                constituents = []
+            if not constituents:
+                constituents = yahoo_constituent_rows()
             degraded = bool(constituents)
             if degraded:
-                print(f"  falling back to Yahoo + bundled membership "
+                print(f"  using NSE MCP quotes + Yahoo references "
                       f"for {len(constituents)} stocks")
         except Exception as e:
             print(f"  ! Yahoo constituent fallback failed ({type(e).__name__}: {str(e)[:60]})")
@@ -616,6 +705,8 @@ def build_constituents():
     _drop_sparks_if_membership_changed({c["symbol"] for c in constituents})
     return {
         "generated_at": started.isoformat(timespec="seconds"),
+        "source": "NSE MCP + Yahoo references" if any(c.get("mcp") for c in constituents)
+                  else ("Yahoo fallback" if degraded else "NSE"),
         "weekly_missing": weekly_missing,
         "degraded": degraded,
         "constituents": constituents,
@@ -889,10 +980,24 @@ def build_rrg(scope="sectors", name=None, timeframe="weekly", tail=rrg.DEFAULT_T
     print(f"[{started:%H:%M:%S}] RRG {scope}"
           f"{'/' + name if name else ''} {timeframe} vs {bench_label}...")
     out = rrg.build(_get_json, members, bench_sym, bench_label, timeframe, tail)
+    mcp_updated = None
+    if scope == "sector":
+        latest = mcp_latest_stock_changes([m["name"] for m in members])
+        for point in out.get("points", []):
+            if point["name"] in latest:
+                point["pct_change"] = latest[point["name"]]
+        mcp_updated = dt.datetime.now(dt.timezone.utc).isoformat()
+    else:
+        try:
+            _, mcp_updated = mcp_sector_rows()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     out["scope"] = scope
     out["sector"] = name
     out["title"] = title
     out["sectors"] = list(SECTORS)
+    out["source"] = "Yahoo historical + NSE MCP latest" if mcp_updated else "Yahoo historical"
+    out["mcp_updated_at"] = mcp_updated
     print(f"  {len(out['points'])} plotted, {len(out['skipped'])} skipped, "
           f"{(dt.datetime.now() - started).total_seconds():.1f}s")
     return out
@@ -901,6 +1006,293 @@ def build_rrg(scope="sectors", name=None, timeframe="weekly", tail=rrg.DEFAULT_T
 # ---------------------------------------------------------------------------
 # Server
 # ---------------------------------------------------------------------------
+def market_backfill(symbols, session):
+    """Get timestamped five-minute closes for the NSE quote session."""
+    mapped = {yahoo_stock(symbol): symbol for symbol in symbols if yahoo_stock(symbol)}
+
+    def fetch(batch):
+        query = urllib.parse.urlencode({"symbols": ",".join(batch), "range": "5d", "interval": "5m"})
+        try:
+            items = _get_json(f"{SPARK_URL}?{query}")["spark"]["result"]
+            return {
+                mapped[item["symbol"]]: [
+                    (stamp, close) for stamp, close in zip(
+                        response.get("timestamp") or [],
+                        (response.get("indicators", {}).get("quote") or [{}])[0].get("close") or [],
+                    )
+                    if close is not None
+                    and dt.datetime.fromtimestamp(stamp, market_map.IST).date() == session
+                ]
+                for item in items or [] if item.get("symbol") in mapped
+                for response in item.get("response", [])[:1]
+            }
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
+    history = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in pool.map(fetch, _chunked(list(mapped), BATCH_SIZE)):
+            history.update(batch)
+    return history
+
+
+def market_map_yahoo_fallback():
+    """Build the Smart Money map from Yahoo's public Spark feed.
+
+    NSE occasionally blocks server-side requests with a 403. Spark is the same
+    delayed public market feed already used by the rest of this dashboard and
+    exposes current OHLCV plus timestamps for the NSE symbols, so it is a safe
+    degraded mode rather than an empty screen.
+    """
+    mcp_market = market_map_mcp_primary()
+    if mcp_market:
+        return mcp_market
+    symbols = list(ALL_STOCKS)
+    mapped = {yahoo_stock(symbol): symbol for symbol in symbols if yahoo_stock(symbol)}
+    rows = []
+    now = dt.datetime.now(market_map.IST)
+    for batch in _chunked(list(mapped), BATCH_SIZE):
+        query = urllib.parse.urlencode({"symbols": ",".join(batch), "range": "5d", "interval": "5m"})
+        try:
+            items = _get_json(f"{SPARK_URL}?{query}")["spark"]["result"] or []
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for item in items:
+            try:
+                meta = (item.get("response") or [{}])[0].get("meta") or {}
+                symbol = mapped[item["symbol"]]
+                price = float(meta.get("regularMarketPrice"))
+                previous = float(meta.get("previousClose") or meta.get("chartPreviousClose"))
+                high = float(meta.get("regularMarketDayHigh") or price)
+                low = float(meta.get("regularMarketDayLow") or price)
+                opening = float(meta.get("regularMarketOpen") or previous)
+                stamp = dt.datetime.fromtimestamp(int(meta.get("regularMarketTime")), market_map.IST)
+                if not all(value > 0 for value in (price, previous, high, low, opening)):
+                    continue
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                continue
+            change = round(100 * (price / previous - 1), 3)
+            move_range = max(high - low, price * 0.0025)
+            sectors = [sector for sector, members in SECTORS.items() if symbol in members]
+            history = []
+            response = (item.get("response") or [{}])[0]
+            for timestamp, close in zip(response.get("timestamp") or [],
+                                        ((response.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []):
+                if close is not None:
+                    history.append([int(timestamp), round(100 * (float(close) / previous - 1), 3)])
+            if not history:
+                history = [[int(stamp.timestamp()), change]]
+            rows.append({"symbol": symbol, "price": price, "previous": previous,
+                         "high": high, "low": low, "opening": opening,
+                         "change": change,
+                         "from_open": round(100 * (price / opening - 1), 3),
+                         "sectors": sectors, "displacement": round((price - previous) / move_range, 3),
+                         "history": history, "source": "Yahoo Finance", "delayed": True,
+                         "stamp": stamp})
+    if not rows:
+        raise ValueError("Yahoo returned no Smart Money quotes")
+    latest = max(row["stamp"] for row in rows)
+    for row in rows:
+        row.pop("stamp", None)
+    # NSE's free MCP feed is authoritative for its live movers and indices. It
+    # does not return the complete F&O universe or intraday history, so merge
+    # the precise records it does provide over the Yahoo full-universe base.
+    mcp_rows, mcp_indices, mcp_updated = nse_mcp_overlay()
+    by_symbol = {row["symbol"]: row for row in rows}
+    for quote in mcp_rows:
+        row = by_symbol.get(quote["symbol"])
+        if not row:
+            continue
+        for key in ("price", "previous", "high", "low", "opening", "change", "from_open"):
+            if quote.get(key) is not None:
+                row[key] = quote[key]
+        row["source"] = "NSE MCP + Yahoo history"
+        row["delayed"] = True
+        row["mcp_updated_at"] = mcp_updated
+    futures = []
+    for symbol, yahoo in (("NIFTY", "^NSEI"), ("BANKNIFTY", "^NSEBANK"), ("SENSEX", "^BSESN")):
+        try:
+            query = urllib.parse.urlencode({"symbols": yahoo, "range": "5d", "interval": "5m"})
+            item = (_get_json(f"{SPARK_URL}?{query}")["spark"]["result"] or [])[0]
+            meta = (item.get("response") or [{}])[0].get("meta") or {}
+            price = float(meta["regularMarketPrice"])
+            previous = float(meta.get("previousClose") or meta["chartPreviousClose"])
+            stamp = dt.datetime.fromtimestamp(int(meta["regularMarketTime"]), market_map.IST)
+            futures.append({"symbol": symbol, "price": price,
+                            "change": round(100 * (price / previous - 1), 2),
+                            "expiry": "Index proxy", "source": "Yahoo Finance",
+                            "as_of": stamp.isoformat(), "delayed": True})
+        except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+            continue
+    for symbol, index_name in (("NIFTY", "NIFTY 50"), ("BANKNIFTY", "NIFTY BANK")):
+        quote = mcp_indices.get(index_name)
+        if quote:
+            futures = [item for item in futures if item["symbol"] != symbol]
+            futures.append({"symbol": symbol, "price": quote["price"],
+                            "change": quote["change"], "expiry": "Index proxy",
+                            "source": "NSE MCP", "as_of": quote["as_of"],
+                            "delayed": True})
+    return {"as_of": latest.isoformat(), "rows": rows, "futures": futures,
+            "backfilled": sum(len(row["history"]) > 1 for row in rows),
+            "source": "NSE MCP + Yahoo Finance fallback", "delayed": True,
+            "mcp_updated_at": mcp_updated}
+
+
+def nse_mcp_call(name, arguments):
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": name, "arguments": arguments}}
+    request = urllib.request.Request(
+        NSE_MCP_URL, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream", "User-Agent": UA})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    return json.loads(result["result"]["content"][0]["text"])
+
+
+def market_map_mcp_primary():
+    """Build the complete dashboard universe from NSE MCP stock quotes."""
+    def quote(symbol):
+        try:
+            payload = nse_mcp_call("cm_get_stock_quote", {"symbol": symbol})
+            stock = payload["stock"]
+            price = float(stock["lastTradedPrice"])
+            previous = float(stock["preClosePrice"])
+            high = float(stock["highPrice"] or price)
+            low = float(stock["lowPrice"] or price)
+            opening = float(stock["openPrice"] or previous)
+            stamp = dt.datetime.strptime(stock["latestTimestamp"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=market_map.IST)
+            if min(price, previous) <= 0:
+                return None
+            return symbol, dict(price=price, previous=previous, high=high, low=low,
+                               opening=opening, change=round(100 * (price / previous - 1), 3),
+                               from_open=round(100 * (price / opening - 1), 3), stamp=stamp,
+                               source="NSE MCP", delayed=True,
+                               volume=float(stock.get("volume") or 0),
+                               turnover=float(stock.get("value") or 0))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+        results = [item for item in pool.map(quote, ALL_STOCKS) if item]
+    if len(results) < max(80, len(ALL_STOCKS) * .55):
+        return None
+    session = max(row["stamp"] for _, row in results).date()
+    symbols = [symbol for symbol, _ in results]
+    try:
+        history = market_backfill(symbols, session)
+    except (OSError, ValueError, KeyError, TypeError):
+        history = {}
+    rows = []
+    for symbol, row in results:
+        previous = row["previous"]
+        move_range = max(row["high"] - row["low"], row["price"] * .0025)
+        points = history.get(symbol, [])
+        row["history"] = [[int(stamp), round(100 * (float(close) / previous - 1), 3)]
+                           for stamp, close in points]
+        row["history"].append([int(row["stamp"].timestamp()), row["change"]])
+        row["sectors"] = [sector for sector, members in SECTORS.items() if symbol in members]
+        row["displacement"] = round((row["price"] - previous) / move_range, 3)
+        row.pop("stamp", None)
+        rows.append(dict(symbol=symbol, **row))
+    latest = max((item["latestTimestamp"] for item in []), default=None)
+    futures = []
+    try:
+        indices = nse_mcp_call("cm_get_live_indices", {"group": "derivatives", "nameFilter": ""})
+        for symbol, name in (("NIFTY", "NIFTY 50"), ("BANKNIFTY", "NIFTY BANK")):
+            item = next((x for x in indices["indices"]["derivatives"] if x["indexName"] == name), None)
+            if item:
+                stamp = dt.datetime.strptime(item["timeVal"], "%d-%b-%Y %H:%M").replace(tzinfo=market_map.IST)
+                futures.append(dict(symbol=symbol, price=float(item["last"]),
+                                    change=float(item["percChange"]), expiry="Index proxy",
+                                    source="NSE MCP", as_of=stamp.isoformat(), delayed=True))
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    try:
+        query = urllib.parse.urlencode({"symbols": "^BSESN", "range": "5d", "interval": "5m"})
+        meta = (_get_json(f"{SPARK_URL}?{query}")["spark"]["result"] or [])[0]["response"][0]["meta"]
+        price = float(meta["regularMarketPrice"])
+        previous = float(meta.get("previousClose") or meta["chartPreviousClose"])
+        stamp = dt.datetime.fromtimestamp(int(meta["regularMarketTime"]), market_map.IST)
+        futures.append(dict(symbol="SENSEX", price=price,
+                            change=round(100 * (price / previous - 1), 2),
+                            expiry="Index proxy", source="Yahoo Finance",
+                            as_of=stamp.isoformat(), delayed=True))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+        pass
+    return {"as_of": max(row["as_of"] for row in futures) if futures else dt.datetime.now(market_map.IST).isoformat(),
+            "rows": rows, "futures": futures, "backfilled": sum(len(row["history"]) > 1 for row in rows),
+            "source": "NSE MCP", "delayed": True,
+            "mcp_updated_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+
+
+def nse_mcp_overlay():
+    """Read the free NSE Capital Market MCP server without credentials."""
+    try:
+        gainers = nse_mcp_call("cm_get_live_gainers", {})
+        losers = nse_mcp_call("cm_get_live_losers", {})
+        rows = {}
+        for payload in (gainers, losers):
+            for group in (payload.get("data") or {}).values():
+                if not isinstance(group, dict):
+                    continue
+                for item in (group.get("data") or []):
+                    symbol = item.get("symbol")
+                    if symbol and symbol not in rows:
+                        previous = float(item.get("prev_price") or 0)
+                        price = float(item.get("ltp") or 0)
+                        if price > 0 and previous > 0:
+                            rows[symbol] = {"symbol": symbol, "price": price,
+                                            "previous": previous,
+                                            "high": float(item.get("high_price") or price),
+                                            "low": float(item.get("low_price") or price),
+                                            "opening": float(item.get("open_price") or previous),
+                                            "change": round(float(item.get("perChange") or
+                                                                   100 * (price / previous - 1)), 3),
+                                            "from_open": round(100 * (price / float(item.get("open_price") or previous) - 1), 3)}
+        indices = nse_mcp_call("cm_get_live_indices", {"group": "derivatives", "nameFilter": ""})
+        index_rows = {}
+        for item in (indices.get("indices") or {}).get("derivatives", []):
+            index_rows[item["indexName"]] = {"price": float(item["last"]),
+                                              "change": round(float(item["percChange"]), 2),
+                                              "as_of": item.get("timeVal", "")}
+        return list(rows.values()), index_rows, gainers.get("updatedAt") or indices.get("updatedAt")
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return [], {}, None
+
+
+def market_structure(symbol, snapshot, interval="5m"):
+    yahoo = yahoo_stock(symbol)
+    url = "https://query2.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(yahoo, safe="")
+    ranges = {"1m": (1, "1d"), "5m": (5, "5d"), "15m": (15, "5d"),
+              "60m": (60, "1mo"), "1d": (1440, "6mo")}
+    minutes, period = ranges[interval]
+    series = _get_json(url + "?" + urllib.parse.urlencode({"range": period, "interval": interval}))["chart"]["result"][0]
+    quotes = series["indicators"]["quote"][0]
+    candles = []
+    for stamp, opening, high, low, close, volume in zip(
+            series["timestamp"], quotes["open"], quotes["high"], quotes["low"],
+            quotes["close"], quotes["volume"]):
+        time = dt.datetime.fromtimestamp(stamp, market_map.IST)
+        prices = (opening, high, low, close)
+        if not all(value is not None for value in prices):
+            continue
+        if interval == "1d":
+            end = time.replace(hour=15, minute=30, second=0)
+        elif dt.time(9, 15) <= time.time() < dt.time(15, 30):
+            end = min(time + dt.timedelta(minutes=minutes), time.replace(hour=15, minute=30, second=0))
+        else:
+            continue
+        if end <= snapshot:
+            candles.append((time, *prices, volume or 0))
+    candles.sort()
+    result = (market_map.candle_signals([bar[:5] for bar in candles], snapshot.date())
+              if interval == "5m" else {})
+    result.update(candles=[[time.isoformat(), *values] for time, *values in candles],
+                  interval=interval, tv=tradingview_symbol(symbol))
+    return result
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
@@ -910,6 +1302,80 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if path in ("/rrg", "/rrg.html"):
             return self._send_file(RRG_FILE, "text/html; charset=utf-8")
+
+        if path == "/smart-money":
+            return self._send_file("Smart_Money.html", "text/html; charset=utf-8")
+
+        if path == "/api/market-structure.json":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            symbol = query.get("symbol", [""])[0]
+            market, _ = STORE.peek("market-map")
+            if not market:
+                market, _ = STORE.peek("market-map-yahoo")
+            if not market or not any(row["symbol"] == symbol for row in market["rows"]):
+                return self._send_json({"error": "Unknown market symbol"}, code=404)
+            interval = query.get("interval", ["5m"])[0]
+            if interval not in ("1m", "5m", "15m", "60m", "1d"):
+                return self._send_json({"error": "Unsupported timeframe"}, code=400)
+            snapshot = dt.datetime.fromisoformat(market["as_of"])
+            bucket = int(snapshot.timestamp()) // 300
+            try:
+                value, _, _ = STORE.get(("market-structure", symbol, interval, bucket),
+                                        lambda: market_structure(symbol, snapshot, interval), fresh=120)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                return self._send_json({"error": "Intraday candles unavailable"}, code=502)
+            return self._send_json(value)
+
+        if path == "/api/market-map.json":
+            def build():
+                opener = _nse_opener()
+
+                def fetch(path):
+                    request = urllib.request.Request("https://www.nseindia.com/api/" + path, headers=_NSE_API)
+                    with opener.open(request, timeout=TIMEOUT) as response:
+                        body = response.read()
+                        if response.headers.get("Content-Encoding") == "gzip":
+                            body = gzip.decompress(body)
+                    return json.loads(body)
+
+                def ranges(session):
+                    key = ("market-map-ranges", session)
+                    cached, _ = STORE.peek(key)
+                    if cached is None:
+                        STORE._refresh_async(key, lambda: market_map.daily_ranges(session))
+                    return cached or {}
+
+                def backfill(session, symbols):
+                    key = ("market-map-backfill", session)
+                    return STORE.get(key, lambda: market_backfill(symbols, session),
+                                     fresh=300, max_stale=600)[0]
+
+                return market_map.build(fetch, ranges, backfill, STORE)
+
+            try:
+                value, age, state = STORE.get("market-map", build, fresh=8, max_stale=8)
+                return self._send_json(dict(value, cache={"age": round(age, 1), "state": state}))
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                print("  ! NSE market map:", error, "· using Yahoo fallback")
+                try:
+                    value, age, state = STORE.get("market-map-yahoo", market_map_yahoo_fallback,
+                                                  fresh=8, max_stale=60)
+                    return self._send_json(dict(value, cache={"age": round(age, 1),
+                                                               "state": state,
+                                                               "fallback": True}))
+                except (OSError, ValueError, KeyError, TypeError) as fallback_error:
+                    print("  ! Yahoo Smart Money fallback:", fallback_error)
+                    return self._send_json({"error": "Market quotes unavailable from NSE and Yahoo"}, code=502)
+
+        if path == "/api/smart-money.json":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            force = query.get("force") == ["1"]
+            try:
+                value, _, _ = STORE.get("smart-money", build_smart_money, fresh=300, force=force)
+            except Exception as error:
+                print("  ! smart money failed:", error)
+                return self._send_json({"error": "Could not load NSE reports."}, code=502)
+            return self._send_json(value)
 
         if path == "/api/rrg.json":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

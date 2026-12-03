@@ -65,12 +65,9 @@
   .num{font-variant-numeric:tabular-nums;}
   .app{max-width:1160px;margin:0 auto;padding:32px 16px 72px;}
 
-  nav.tabs{display:inline-flex;background:var(--surface-2);border:1px solid var(--border);
-           border-radius:var(--radius-sm);padding:2px;margin-bottom:16px;}
-  nav.tabs a{text-decoration:none;color:var(--ink-2);font-size:13px;font-weight:500;
-             padding:6px 14px;border-radius:6px;transition:background .12s,color .12s;}
-  nav.tabs a:hover{color:var(--ink);}
-  nav.tabs a[aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;}
+
+
+
 
   /* ============================================================
      HEADER
@@ -295,15 +292,24 @@
     *{transition:none!important;animation:none!important;}
     .card:hover{transform:none;}
   }
+  html{scrollbar-gutter:stable}
+  .dashboard-nav{max-width:1280px;margin:0 auto;padding:20px 16px 0}
+  .dashboard-nav .tabs{display:inline-flex;flex-wrap:wrap;max-width:100%;padding:2px;
+    background:#222426;border:1px solid #393c40;border-radius:8px}
+  .dashboard-nav a{font:600 13px/18px system-ui,sans-serif;white-space:nowrap;
+    padding:6px 12px;border-radius:5px;text-decoration:none;color:#c5c9ce}
+  .dashboard-nav a:hover,.dashboard-nav a[aria-current="page"]{background:#121416;color:#fff}
 </style>
 </head>
 <body>
-<div class="app">
-
-  <nav class="tabs">
+<div class="dashboard-nav">
+  <nav class="tabs" aria-label="Dashboard">
     <a href="/" aria-current="page">Performance board</a>
     <a href="/rrg">Rotation (RRG)</a>
+    <a href="/smart-money">Smart Money</a>
   </nav>
+</div>
+<div class="app">
 
   <header>
     <div>
