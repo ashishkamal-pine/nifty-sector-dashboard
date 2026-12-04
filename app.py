@@ -69,6 +69,8 @@ FRESH = {"sectors": 30, "constituents": 45, "sparks": 90, "rrg": 120}
 DEGRADED_FRESH = 10
 SPARK_URL = "https://query2.finance.yahoo.com/v7/finance/spark"
 NSE_MCP_URL = "https://mcp.nseindia.in/cmmkt/mcp"
+_MCP_CACHE = {}
+_MCP_CACHE_LOCK = threading.Lock()
 BATCH_SIZE = 20           # symbols per request; 30+ returns HTTP 400
 RANGE = "3mo"             # enough bars to derive weekly and monthly references
 
@@ -583,6 +585,7 @@ def _why_unreachable(e):
 def build_sectors():
     """The 11 official sector rows. ~0.2s, ~2 KB - this is what paints the grid."""
     started = dt.datetime.now()
+    mcp_updated = None
     reason = None
     try:
         nse = fetch_nse_sectors(_nse_opener())
@@ -630,11 +633,16 @@ def build_sectors():
           f"in {(dt.datetime.now()-started).total_seconds():.1f}s")
     if nse:
         source, note = "NSE (official indices)", "All sector figures are official NSE index values."
-    elif degraded:
+    elif degraded and any(row.get("mcp") for row in sectors):
         source = "NSE MCP + Yahoo history"
         note = ("Current sector levels come from NSE MCP. Yahoo supplies the historical "
                 "references because the direct NSE web endpoint is unavailable. "
                 "The MCP feed is delayed and the bundled sector list is used for coverage.")
+    elif degraded:
+        source = "Yahoo (NSE MCP unavailable)"
+        note = ("Yahoo supplies the current and historical sector levels because the "
+                "NSE MCP request was unavailable or rate-limited. MCP will be retried "
+                "on the next refresh.")
     else:
         source = "NSE unreachable"
         note = (f"NSE unreachable - {reason} Yahoo could not fill in either. "
@@ -645,6 +653,7 @@ def build_sectors():
         "note": note,
         "reason": None if nse else reason,
         "degraded": degraded,
+        "mcp_updated_at": mcp_updated,
         "sectors": sectors,
     }
 
@@ -991,7 +1000,8 @@ def build_rrg(scope="sectors", name=None, timeframe="weekly", tail=rrg.DEFAULT_T
         try:
             _, mcp_updated = mcp_sector_rows()
         except (OSError, ValueError, KeyError, TypeError):
-            pass
+            cached_sectors, _ = STORE.peek("sectors")
+            mcp_updated = cached_sectors.get("mcp_updated_at") if cached_sectors else None
     out["scope"] = scope
     out["sector"] = name
     out["title"] = title
@@ -1139,6 +1149,12 @@ def market_map_yahoo_fallback():
 
 
 def nse_mcp_call(name, arguments):
+    cache_key = (name, json.dumps(arguments, sort_keys=True))
+    now = time.monotonic()
+    with _MCP_CACHE_LOCK:
+        cached = _MCP_CACHE.get(cache_key)
+        if cached and now - cached[0] < 30:
+            return cached[1]
     payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": name, "arguments": arguments}}
     request = urllib.request.Request(
@@ -1147,7 +1163,10 @@ def nse_mcp_call(name, arguments):
                  "Accept": "application/json, text/event-stream", "User-Agent": UA})
     with urllib.request.urlopen(request, timeout=12) as response:
         result = json.loads(response.read().decode("utf-8"))
-    return json.loads(result["result"]["content"][0]["text"])
+    value = json.loads(result["result"]["content"][0]["text"])
+    with _MCP_CACHE_LOCK:
+        _MCP_CACHE[cache_key] = (time.monotonic(), value)
+    return value
 
 
 def market_map_mcp_primary():
@@ -1356,7 +1375,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 value, age, state = STORE.get("market-map", build, fresh=8, max_stale=8)
                 return self._send_json(dict(value, cache={"age": round(age, 1), "state": state}))
             except (OSError, ValueError, KeyError, TypeError) as error:
-                print("  ! NSE market map:", error, "· using Yahoo fallback")
+                print("  ! direct NSE market map:", error, "· trying NSE MCP/Yahoo fallback")
                 try:
                     value, age, state = STORE.get("market-map-yahoo", market_map_yahoo_fallback,
                                                   fresh=8, max_stale=60)
